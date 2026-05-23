@@ -505,26 +505,6 @@ function Get-InTUIPimActiveDirectoryRole {
     return $roles
 }
 
-function Select-InTUIPimActivatableRole {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [object[]]$EligibleRoles = @(),
-
-        [Parameter()]
-        [object[]]$ActiveRoles = @()
-    )
-
-    $activeKeys = @{}
-    foreach ($role in @($ActiveRoles)) {
-        $activeKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
-    }
-
-    return @($EligibleRoles | Where-Object {
-        -not $activeKeys.ContainsKey((Get-InTUIPimRoleKey -Role $_))
-    })
-}
-
 function New-InTUIPimActivationRequestBody {
     [CmdletBinding()]
     param(

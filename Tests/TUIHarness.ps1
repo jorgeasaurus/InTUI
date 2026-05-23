@@ -42,8 +42,18 @@ function New-TUISession {
         throw "Failed to create tmux session '$name'"
     }
 
-    # Wait for initial render
-    Start-Sleep -Milliseconds $WaitMs
+    # Wait for initial render, but do not burn the whole timeout when the
+    # driver has already painted the menu.
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $WaitMs) {
+        $snapshot = (& tmux capture-pane -t $name -p) -join "`n"
+        if (-not [string]::IsNullOrWhiteSpace($snapshot)) {
+            return $name
+        }
+
+        Start-Sleep -Milliseconds 50
+    }
+
     return $name
 }
 

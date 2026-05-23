@@ -35,24 +35,7 @@ function Get-InTUIDashboardIntuneWarningMessage {
         return $null
     }
 
-    $activityIds = @(
-        $intuneMessages |
-            ForEach-Object {
-                $match = [regex]::Match([string]$_, 'Activity ID:\s*(?<activityId>[0-9a-fA-F-]{36})')
-                if ($match.Success) {
-                    $match.Groups['activityId'].Value
-                }
-            } |
-            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
-            Select-Object -Unique
-    )
-
-    $warning = 'Intune service authorization is blocked for this account. Your Graph session and PIM roles can be active while Intune continues rejecting device management requests.'
-    if ($activityIds.Count -gt 0) {
-        $warning += " Activity IDs: $($activityIds -join ', ')."
-    }
-
-    $warning += ' Reconnect, wait a few minutes for Intune propagation, and verify Intune RBAC/admin consent if it persists.'
+    $warning = 'Current permissions do not allow the required Intune API calls. Reconnect or wait for propagation, then verify Intune RBAC/admin consent if this persists.'
     return $warning
 }
 
