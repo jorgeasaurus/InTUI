@@ -118,6 +118,7 @@ function Connect-InTUI {
         $maskedTenant = '{0}-****-****-****-********{1}' -f $tParts[0], $tParts[4].Substring(8)
     }
     Write-InTUIText "[grey]Tenant:[/] [cyan]$maskedTenant[/]"
+    Write-InTUIText "[grey]Auth:[/] [cyan]$($script:ConnectionType ?? 'User')[/]"
     Write-InTUIText "[grey]Account:[/] [cyan]$($script:Account)[/]"
     Write-InTUIText "[grey]Environment:[/] [cyan]$envLabel[/]"
 

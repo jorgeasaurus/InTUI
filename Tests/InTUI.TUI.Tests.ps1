@@ -48,7 +48,7 @@ Describe 'Accordion Menu' -Skip:(-not $script:TmuxAvailable) {
         $snap = Get-TUISnapshot $script:session
         $snap | Should -Match 'Endpoint Management \(4\)'
         $snap | Should -Match 'Policy & Compliance \(3\)'
-        $snap | Should -Match 'Tools \(3\)'
+        $snap | Should -Match 'Tools \(2\)'
     }
 
     It 'renders box chrome elements' {

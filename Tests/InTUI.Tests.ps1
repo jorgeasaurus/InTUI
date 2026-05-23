@@ -12,7 +12,7 @@ BeforeAll {
     $ProjectRoot = Split-Path -Parent $PSScriptRoot
 
     # Initialize module-scoped variables that would normally be set by InTUI.psm1
-    $script:InTUIVersion = '1.0.1'
+    $script:InTUIVersion = '1.0.2'
     $script:PageSize = 50
     $script:Connected = $false
     $script:CloudEnvironment = 'Global'
@@ -53,7 +53,8 @@ BeforeAll {
         param($Uri, $Method, $OutputType, $Body, $ContentType)
         return @{ value = @() }
     }
-    function Connect-MgGraph { param($Scopes, $NoWelcome, $Environment, $TenantId) }
+    function Connect-MgGraph { param($Scopes, $NoWelcome, $Environment, $TenantId, $ClientSecretCredential) }
+    function Disconnect-MgGraph { param() }
     function Get-MgContext { return $null }
 
     # Dot-source the files under test
@@ -69,6 +70,7 @@ BeforeAll {
     . "$ProjectRoot/Private/GraphHelpers.ps1"
     . "$ProjectRoot/Private/ReportHelpers.ps1"
     . "$ProjectRoot/Private/AppIntentHelpers.ps1"
+    . "$ProjectRoot/Private/PimRoleActivation.ps1"
     . "$ProjectRoot/Private/GlobalSearch.ps1"
 
     # Functions from Views that contain pure logic
@@ -322,10 +324,20 @@ Describe 'Show-InTUIMultiSelect' {
     It 'Should return the first choice when the arrow menu returns index zero' {
         Mock Show-InTUIMenuArrowMulti -MockWith { return 0 }
 
-        $result = Show-InTUIMultiSelect -Title 'Select platforms' -Choices @('Windows', 'macOS')
+        $result = @(Show-InTUIMultiSelect -Title 'Select platforms' -Choices @('Windows', 'macOS'))
 
         $result | Should -HaveCount 1
         $result[0] | Should -Be 'Windows'
+    }
+
+    It 'Should return each selected choice as a separate pipeline item' {
+        Mock Show-InTUIMenuArrowMulti { return @(0, 2) }
+
+        $result = @(Show-InTUIMultiSelect -Title 'Select platforms' -Choices @('Windows', 'macOS', 'iOS'))
+
+        $result | Should -HaveCount 2
+        $result[0] | Should -Be 'Windows'
+        $result[1] | Should -Be 'iOS'
     }
 }
 
@@ -339,10 +351,17 @@ Describe 'Show-InTUIHeader' {
     }
 
     It 'Should support compact rendering for the dashboard shell' {
+        $script:Connected = $true
+        $script:TenantId = '00000000-0000-0000-0000-000000000000'
+        $script:Account = 'user@example.com'
+        $script:ConnectionType = 'User'
+        $script:CloudEnvironment = 'Global'
+
         Show-InTUIHeader
 
         $script:HeaderOutput[0] | Should -Match ([regex]::Escape([string][char]0x2500))
         $script:HeaderOutput -join "`n" | Should -Match 'Intune Terminal User Interface'
+        $script:HeaderOutput -join "`n" | Should -Match 'Auth'
 
         $script:HeaderOutput = @()
         Show-InTUIHeader -Compact
@@ -536,6 +555,82 @@ Describe 'Dashboard Overview Content' {
         Show-InTUIDashboard
 
         $script:DashboardLoadingClearOnComplete | Should -BeTrue
+    }
+
+    It 'Should bypass cache for Intune dashboard probes' {
+        Mock Show-InTUILoading -MockWith {
+            param($Title, $ScriptBlock, [switch]$ClearOnComplete)
+            & $ScriptBlock
+        }
+        Mock Show-InTUIPanel -MockWith { }
+        Mock Invoke-InTUIGraphRequest -MockWith { return @{ value = @(); '@odata.count' = 0 } }
+
+        Show-InTUIDashboard
+
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '/deviceManagement/managedDevices*' -and $Beta -and $NoCache
+        }
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '/deviceAppManagement/mobileApps*' -and $Beta -and $All -and $NoCache
+        }
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -and $Beta -and $NoCache
+        }
+    }
+
+    It 'Should summarize Intune authorization failures into one dashboard warning' {
+        $script:DashboardWarning = $null
+        Mock Show-InTUILoading -MockWith {
+            param($Title, $ScriptBlock, [switch]$ClearOnComplete)
+            & $ScriptBlock
+        }
+        Mock Show-InTUIPanel -MockWith { }
+        Mock Show-InTUIWarning -MockWith {
+            param($Message)
+            $script:DashboardWarning = $Message
+        }
+        Mock Invoke-InTUIGraphRequest -MockWith {
+            param($Uri)
+            switch -Wildcard ($Uri) {
+                '/deviceManagement/managedDevices*' {
+                    $script:LastGraphError = [pscustomobject]@{ Message = 'Forbidden: Intune service rejected the request. Activity ID: 11111111-1111-1111-1111-111111111111' }
+                    return $null
+                }
+                '/deviceAppManagement/mobileApps*' {
+                    $script:LastGraphError = [pscustomobject]@{ Message = 'Forbidden: Intune service rejected the request. Activity ID: 22222222-2222-2222-2222-222222222222' }
+                    return $null
+                }
+                '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' {
+                    $script:LastGraphError = [pscustomobject]@{ Message = 'Forbidden: Intune service rejected the request. Activity ID: 33333333-3333-3333-3333-333333333333' }
+                    return $null
+                }
+                '/users*' {
+                    return @{ '@odata.count' = 2; value = @() }
+                }
+                '/groups*' {
+                    return @{ '@odata.count' = 62; value = @() }
+                }
+            }
+        }
+
+        Show-InTUIDashboard
+
+        $script:DashboardWarning | Should -Match 'Intune service authorization is blocked for this account'
+        $script:DashboardWarning | Should -Match '11111111-1111-1111-1111-111111111111'
+        $script:DashboardWarning | Should -Match '22222222-2222-2222-2222-222222222222'
+        $script:DashboardWarning | Should -Match '33333333-3333-3333-3333-333333333333'
+    }
+
+    It 'Should build a concise dashboard Intune authorization warning' {
+        $warning = Get-InTUIDashboardIntuneWarningMessage -Messages @(
+            'Forbidden: Intune service rejected the request. Activity ID: 11111111-1111-1111-1111-111111111111',
+            'Forbidden: Intune service rejected the request. Activity ID: 22222222-2222-2222-2222-222222222222'
+        )
+
+        $warning | Should -Match 'Intune service authorization is blocked for this account'
+        $warning | Should -Match '11111111-1111-1111-1111-111111111111'
+        $warning | Should -Match '22222222-2222-2222-2222-222222222222'
+        $warning | Should -Match 'Reconnect, wait a few minutes for Intune propagation'
     }
 }
 
@@ -1501,6 +1596,138 @@ Describe 'Invoke-InTUIGraphRequest URI Construction' {
         $script:CapturedContentType | Should -Be 'application/json'
         $script:CapturedBody | Should -BeLike '*displayName*'
     }
+
+    It 'Should collect all pages when -All is specified' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $script:PageCallCount = 0
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $script:PageCallCount++
+            if ($script:PageCallCount -eq 1) {
+                return @{
+                    value            = @(@{ id = '1' })
+                    '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=next'
+                }
+            }
+
+            return @{ value = @(@{ id = '2' }) }
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/users' -All
+
+        $result | Should -HaveCount 2
+        $result[0].id | Should -Be '1'
+        $result[1].id | Should -Be '2'
+    }
+
+    It 'Should stop pagination after MaxPages' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            return @{
+                value            = @(@{ id = '1' })
+                '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=loop'
+            }
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/users' -All -MaxPages 2
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Match 'pagination exceeded max page limit'
+    }
+
+    It 'Should preserve Graph JSON error details' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new('Bad Request')
+            $errorRecord = [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'BadRequest',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+            $errorRecord.ErrorDetails = [System.Management.Automation.ErrorDetails]::new(
+                '{"error":{"code":"RoleAssignmentRequestPolicyValidationFailed","message":"Minimum activation duration has not elapsed."}}'
+            )
+            throw $errorRecord
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/roleManagement/directory/roleAssignmentScheduleRequests' -Method POST -Body @{ action = 'selfDeactivate' }
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Be 'RoleAssignmentRequestPolicyValidationFailed: Minimum activation duration has not elapsed.'
+    }
+
+    It 'Should summarize nested Intune service errors' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $activityId = 'ceb8b8c4-6548-429f-8605-1bf1d1807730'
+        $innerMessage = @{
+            ErrorCode = 'Forbidden'
+            Message   = "An error has occurred - Activity ID: $activityId - Url: https://proxy.msua08.manage.microsoft.com/deviceManagement/managedDevices"
+        } | ConvertTo-Json -Compress
+        $outerMessage = @{ error = @{ code = 'UnknownError'; message = $innerMessage } } | ConvertTo-Json -Compress
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new("GET https://graph.microsoft.com/beta/deviceManagement/managedDevices`nHTTP/2.0 401 Unauthorized`n$outerMessage")
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'UnknownError',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices' -Beta
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Be "Forbidden: Intune service rejected the request. Activity ID: $activityId"
+    }
+
+    It 'Should summarize malformed Intune service error payloads' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $activityId = 'c50e720d-d9b7-48f2-89fd-f86659c3145d'
+        $payload = '{"error":{"code":"UnknownError","message":"{\"ErrorCode\":\"Forbidden\",\"Message\":\"{\r\n  \"_version\": 3,\r\n  \"Message\": \"An error has occurred - Activity ID: c50e720d-d9b7-48f2-89fd-f86659c3145d - Url: https://proxy.msua08.manage.microsoft.com/DeviceFE/StatelessDeviceFEService/deviceManagement/managedDevices?api-version=5026-04-26&$select=id&$count=true&$top=1\",\r\n  \"HttpHeaders\": \"{\\\"WWW-Authenticate\\\":\\\"Bearer\\\"}\"\r\n}\",\"Target\":null,\"Details\":null,\"InnerError\":null,\"InstanceAnnotations\":}","innerError":{"request-id":"226fc4d7-fa7a-40d1-b704-91a05339d000"}}}'
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new("GET https://graph.microsoft.com/beta/deviceManagement/managedDevices`nHTTP/2.0 401 Unauthorized`n$payload")
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'UnknownError',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices' -Beta
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Be "Forbidden: Intune service rejected the request. Activity ID: $activityId"
+    }
+
+    It 'Should suppress UI error output when requested' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $script:SuppressedGraphErrorText = $null
+        Mock Write-InTUIText -MockWith {
+            param($Text)
+            $script:SuppressedGraphErrorText = $Text
+        }
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new('401 Unauthorized')
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'UnknownError',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices' -Beta -SuppressErrorOutput
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError | Should -Not -BeNullOrEmpty
+        $script:SuppressedGraphErrorText | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Connect-InTUIGraph Parameter Validation' {
@@ -1608,6 +1835,16 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         $script:Connected | Should -BeTrue
     }
 
+    It 'Should label app-only connections as service principals' {
+        Mock Connect-MgGraph { return $null }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = $null; AuthType = 'AppOnly'; AppName = 'InTUI Graph App' } }
+
+        Connect-InTUIGraph -TenantId 'test' -ClientId 'client-id' -ClientSecret 'secret'
+
+        $script:ConnectionType | Should -Be 'Service Principal'
+        $script:Account | Should -Be 'InTUI Graph App'
+    }
+
     It 'Should return false when Get-MgContext returns null' {
         $script:Connected = $false
         Mock Connect-MgGraph { }
@@ -1627,7 +1864,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
 
     It 'Should pass NoWelcome parameter to Connect-MgGraph' {
         Mock Connect-MgGraph {
-            param($Scopes, $NoWelcome, $Environment, $TenantId)
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
             $script:CapturedNoWelcome = $NoWelcome
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
@@ -1636,15 +1873,120 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         $script:CapturedNoWelcome | Should -BeTrue
     }
 
+    It 'Should use process-scoped delegated auth for interactive connections' {
+        Mock Connect-MgGraph {
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
+            $script:CapturedContextScope = $ContextScope
+        }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
+
+        Connect-InTUIGraph -Environment 'Global'
+
+        $script:CapturedContextScope | Should -Be 'Process'
+    }
+
+    It 'Should use process-scoped delegated auth for device code connections' {
+        Mock Connect-MgGraph {
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope, $UseDeviceCode)
+            $script:CapturedContextScope = $ContextScope
+            $script:CapturedUseDeviceCode = $UseDeviceCode
+        }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
+
+        Connect-InTUIGraph -Environment 'Global' -UseDeviceCode
+
+        $script:CapturedContextScope | Should -Be 'Process'
+        $script:CapturedUseDeviceCode | Should -BeTrue
+    }
+
     It 'Should pass MgEnvironment name to Connect-MgGraph' {
         Mock Connect-MgGraph {
-            param($Scopes, $NoWelcome, $Environment, $TenantId)
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
             $script:CapturedMgEnv = $Environment
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
 
         Connect-InTUIGraph -Environment 'USGov'
         $script:CapturedMgEnv | Should -Be 'USGov'
+    }
+}
+
+Describe 'Show-InTUIGraphScopes' {
+    BeforeEach {
+        $script:Connected = $true
+        $script:ScopePanel = $null
+        $script:ScopeWarning = $null
+
+        Mock Show-InTUIPanel -MockWith {
+            param($Title, $Content, $BorderColor)
+            $script:ScopePanel = @{
+                Title       = $Title
+                Content     = $Content
+                BorderColor = $BorderColor
+            }
+        }
+        Mock Show-InTUIWarning -MockWith {
+            param($Message)
+            $script:ScopeWarning = $Message
+        }
+        Mock Read-InTUIKey -MockWith { }
+    }
+
+    It 'Should display sorted current Graph scopes from the active context' {
+        Mock Get-MgContext -MockWith {
+            return [pscustomobject]@{
+                TenantId = 'tenant-id'
+                Account  = 'user@example.com'
+                AuthType = 'Delegated'
+                Scopes   = @('User.Read.All', 'Device.Read.All', 'User.Read.All')
+            }
+        }
+
+        Show-InTUIGraphScopes
+
+        $script:ScopePanel.Title | Should -Be '[blue]Current Graph Scopes[/]'
+        $script:ScopePanel.Content | Should -Match 'Tenant:\[/\] tenant-id'
+        $script:ScopePanel.Content | Should -Match 'Account:\[/\] user@example.com'
+        $script:ScopePanel.Content | Should -Match 'Auth:\[/\] User'
+        $script:ScopePanel.Content | Should -Match '- Device.Read.All'
+        $script:ScopePanel.Content | Should -Match '- User.Read.All'
+        ([regex]::Matches($script:ScopePanel.Content, 'User\.Read\.All')).Count | Should -Be 1
+    }
+
+    It 'Should warn when not connected' {
+        $script:Connected = $false
+
+        Show-InTUIGraphScopes
+
+        $script:ScopeWarning | Should -Be 'Not connected to Microsoft Graph.'
+        $script:ScopePanel | Should -BeNullOrEmpty
+    }
+
+    It 'Should warn when the active context has no scopes' {
+        Mock Get-MgContext -MockWith {
+            return [pscustomobject]@{
+                TenantId = 'tenant-id'
+                Account  = 'user@example.com'
+                AuthType = 'Delegated'
+                Scopes   = @()
+            }
+        }
+
+        Show-InTUIGraphScopes
+
+        $script:ScopeWarning | Should -Be 'The current Microsoft Graph context does not report any scopes.'
+        $script:ScopePanel | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Start-InTUI Session Menu' {
+    It 'Should expose the current Graph scopes action under Session' {
+        $projectRoot = Split-Path -Parent $PSScriptRoot
+        $startSource = Get-Content -Path (Join-Path $projectRoot 'Public/Start-InTUI.ps1') -Raw
+
+        $startSource | Should -Match "Title = 'Session'"
+        $startSource | Should -Match "'Current Graph Scopes'"
+        $startSource | Should -Match 'Show-InTUIGraphScopes'
     }
 }
 
@@ -1940,5 +2282,664 @@ Describe 'Logging File Placement' {
         $lastLine = $content[-1]
         # Alpha should come before Middle which should come before Zebra
         $lastLine | Should -Match 'Alpha=a.*Middle=m.*Zebra=z'
+    }
+}
+
+Describe 'PIM Role Activation Helpers' {
+    BeforeEach {
+        $script:Connected = $true
+        $script:LastGraphError = $null
+        $script:LogFilePath = $null
+        $script:TenantId = 'tenant-id'
+        $script:CloudEnvironment = 'Global'
+        $script:UseDeviceCode = $false
+    }
+
+    It 'Should return PIM connection scopes without duplicates' {
+        $scopes = Get-InTUIPimConnectionScopes
+
+        $scopes | Should -Contain 'RoleEligibilitySchedule.Read.Directory'
+        $scopes | Should -Contain 'RoleAssignmentSchedule.ReadWrite.Directory'
+        $scopes | Should -Contain 'RoleManagement.Read.Directory'
+        $scopes.Count | Should -Be (($scopes | Select-Object -Unique).Count)
+    }
+
+    It 'Should convert integer hours to Graph duration format' {
+        ConvertTo-InTUIPimDuration -Hours 2 | Should -Be 'PT2H'
+    }
+
+    It 'Should require a non-empty reason' {
+        Test-InTUIPimReason -Reason '  ' | Should -BeFalse
+        Test-InTUIPimReason -Reason 'INC12345' | Should -BeTrue
+    }
+
+    It 'Should redact long reason text for local logs' {
+        $reason = 'INC12345 investigating privileged access for endpoint incident'
+
+        $redacted = ConvertTo-InTUIPimRedactedReason -Reason $reason -PrefixLength 10
+
+        $redacted | Should -Be 'INC12345 i... [redacted]'
+    }
+
+    It 'Should build a stable role key from role definition and scope' {
+        $role = [pscustomobject]@{
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/administrativeUnits/au-1'
+            AppScopeId       = $null
+        }
+
+        Get-InTUIPimRoleKey -Role $role | Should -Be 'role-1|/administrativeUnits/au-1|'
+    }
+
+    It 'Should display tenant scope for empty or root directory scopes' {
+        Get-InTUIPimScopeLabel -DirectoryScopeId '/' | Should -Be 'Tenant'
+        Get-InTUIPimScopeLabel -DirectoryScopeId '' | Should -Be 'Tenant'
+    }
+
+    It 'Should parse eligible role schedule instances into role items' {
+        $schedule = [pscustomobject]@{
+            id               = 'eligibility-1'
+            principalId      = 'user-1'
+            roleDefinitionId = 'role-1'
+            directoryScopeId = '/'
+            appScopeId       = $null
+            roleDefinition   = [pscustomobject]@{ displayName = 'Global Reader' }
+        }
+
+        $role = ConvertTo-InTUIPimRoleItem -Schedule $schedule
+
+        $role.DisplayName | Should -Be 'Global Reader'
+        $role.PrincipalId | Should -Be 'user-1'
+        $role.RoleDefinitionId | Should -Be 'role-1'
+        $role.DirectoryScopeId | Should -Be '/'
+    }
+
+    It 'Should parse PascalCase PIM schedule objects into role items' {
+        $schedule = [pscustomobject]@{
+            Id               = 'eligibility-1'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+            RoleDefinition   = [pscustomobject]@{ DisplayName = 'Global Reader' }
+        }
+
+        $role = ConvertTo-InTUIPimRoleItem -Schedule $schedule
+
+        $role.DisplayName | Should -Be 'Global Reader'
+        $role.PrincipalId | Should -Be 'user-1'
+        $role.RoleDefinitionId | Should -Be 'role-1'
+        $role.DirectoryScopeId | Should -Be '/'
+    }
+
+    It 'Should parse dictionary-shaped PIM schedule rows into role items' {
+        $schedule = @{
+            id               = 'eligibility-1'
+            principalId      = 'user-1'
+            roleDefinitionId = 'role-1'
+            directoryScopeId = '/'
+            appScopeId       = $null
+            roleDefinition   = @{ displayName = 'Global Reader' }
+        }
+
+        $role = ConvertTo-InTUIPimRoleItem -Schedule $schedule
+
+        $role.DisplayName | Should -Be 'Global Reader'
+        $role.PrincipalId | Should -Be 'user-1'
+        $role.RoleDefinitionId | Should -Be 'role-1'
+        $role.DirectoryScopeId | Should -Be '/'
+    }
+
+    It 'Should resolve dictionary-shaped role definition names' {
+        $roles = @(
+            [pscustomobject]@{
+                DisplayName      = 'role-1'
+                RoleDefinitionId = 'role-1'
+            }
+        )
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                @{
+                    id          = 'role-1'
+                    displayName = 'Global Reader'
+                }
+            )
+        } -ParameterFilter { $Uri -like '*roleDefinitions*' }
+
+        $result = Set-InTUIPimRoleDisplayName -Roles $roles
+
+        $result[0].DisplayName | Should -Be 'Global Reader'
+    }
+
+    It 'Should parse PIM schedule values from AdditionalProperties' {
+        $schedule = [pscustomobject]@{
+            AdditionalProperties = @{
+                id               = 'eligibility-1'
+                principalId      = 'user-1'
+                roleDefinitionId = 'role-1'
+                directoryScopeId = '/'
+                roleDefinition   = @{ displayName = 'Global Reader' }
+            }
+        }
+
+        $role = ConvertTo-InTUIPimRoleItem -Schedule $schedule
+
+        $role.DisplayName | Should -Be 'Global Reader'
+        $role.PrincipalId | Should -Be 'user-1'
+        $role.RoleDefinitionId | Should -Be 'role-1'
+        $role.DirectoryScopeId | Should -Be '/'
+    }
+
+    It 'Should normalize raw PIM item collections through JSON when direct conversion fails' {
+        $items = @(
+            [pscustomobject]@{
+                AdditionalProperties = @{
+                    id               = 'eligibility-1'
+                    principalId      = 'user-1'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                    roleDefinition   = @{ displayName = 'Global Reader' }
+                }
+            }
+        )
+
+        $roles = ConvertTo-InTUIPimRoleCollection -Items $items -Source 'Test'
+
+        $roles | Should -HaveCount 1
+        $roles[0].DisplayName | Should -Be 'Global Reader'
+    }
+
+    It 'Should ignore null PIM schedule items returned by Graph' {
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                $null,
+                [pscustomobject]@{
+                    id               = 'eligibility-1'
+                    principalId      = 'user-1'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                    roleDefinition   = [pscustomobject]@{ displayName = 'Global Reader' }
+                }
+            )
+        }
+
+        $roles = Get-InTUIPimEligibleDirectoryRole
+
+        $roles | Should -HaveCount 1
+        $roles[0].DisplayName | Should -Be 'Global Reader'
+    }
+
+    It 'Should ignore PIM schedule items missing activation identifiers' {
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                [pscustomobject]@{
+                    id               = 'missing-principal'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                },
+                [pscustomobject]@{
+                    id          = 'missing-role'
+                    principalId = 'user-1'
+                }
+            )
+        }
+
+        Get-InTUIPimEligibleDirectoryRole | Should -BeNullOrEmpty
+    }
+
+    It 'Should bypass cache when loading PIM eligible roles' {
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                [pscustomobject]@{
+                    id               = 'eligibility-1'
+                    principalId      = 'user-1'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                    roleDefinition   = [pscustomobject]@{ displayName = 'Global Reader' }
+                }
+            )
+        } -ParameterFilter {
+            $Uri -like '*roleEligibilityScheduleInstances*' -and $Beta -and $All -and $NoCache
+        }
+
+        $roles = Get-InTUIPimEligibleDirectoryRole
+
+        $roles | Should -HaveCount 1
+
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '*roleEligibilityScheduleInstances*' -and $Beta -and $All -and $NoCache
+        }
+    }
+
+    It 'Should reconnect with the current session scopes when reauthenticating Graph' {
+        $script:UseDeviceCode = $true
+        Mock Get-MgContext {
+            return [pscustomobject]@{
+                Scopes = @('User.Read.All', 'RoleManagement.Read.Directory', 'User.Read.All')
+            }
+        }
+        Mock Disconnect-MgGraph {}
+        Mock Connect-InTUIGraph { return $true }
+
+        $result = Reconnect-InTUIGraph
+
+        $result | Should -BeTrue
+        Should -Invoke Disconnect-MgGraph -Times 1 -Exactly
+        Should -Invoke Connect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $TenantId -eq 'tenant-id' -and
+            $Environment -eq 'Global' -and
+            $UseDeviceCode -and
+            @($Scopes).Count -eq 2 -and
+            $Scopes -contains 'User.Read.All' -and
+            $Scopes -contains 'RoleManagement.Read.Directory'
+        }
+    }
+
+    It 'Should add delegated Intune read scopes to the PIM reauth scope set' {
+        $scopes = Get-InTUIPimReauthScopes -Scopes @('User.Read.All', 'RoleManagement.Read.Directory')
+
+        $scopes | Should -Contain 'DeviceManagementManagedDevices.Read.All'
+        $scopes | Should -Contain 'DeviceManagementConfiguration.Read.All'
+        $scopes | Should -Contain 'DeviceManagementApps.Read.All'
+        $scopes | Should -Contain 'RoleManagement.Read.Directory'
+        $scopes | Should -Contain 'User.Read.All'
+    }
+
+    It 'Should skip post-activation reauth when no roles are activated' {
+        Mock Show-InTUILoading { throw 'reauth should not run' }
+
+        $result = Complete-InTUIPimActivationReauth -Results @(
+            [pscustomobject]@{ RoleName = 'Global Reader'; Status = 'PendingApproval' }
+        )
+
+        $result | Should -BeFalse
+    }
+
+    It 'Should reauthenticate after successful PIM activation' {
+        Mock Get-MgContext {
+            return [pscustomobject]@{
+                Scopes = @('User.Read.All', 'RoleManagement.Read.Directory')
+            }
+        }
+        Mock Show-InTUILoading {
+            & $ScriptBlock
+        } -ParameterFilter {
+            $Title -eq '[red]Refreshing Graph token after PIM activation...[/]'
+        }
+        Mock Reconnect-InTUIGraph { return $true }
+
+        $result = Complete-InTUIPimActivationReauth -Results @(
+            [pscustomobject]@{ RoleName = 'Global Reader'; Status = 'Activated' }
+            [pscustomobject]@{ RoleName = 'Intune Administrator'; Status = 'PendingApproval' }
+        )
+
+        $result | Should -BeTrue
+        Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $UseDeviceCode -eq $false -and
+            @($Scopes).Count -ge 5 -and
+            $Scopes -contains 'User.Read.All' -and
+            $Scopes -contains 'RoleManagement.Read.Directory' -and
+            $Scopes -contains 'DeviceManagementManagedDevices.Read.All' -and
+            $Scopes -contains 'DeviceManagementConfiguration.Read.All' -and
+            $Scopes -contains 'DeviceManagementApps.Read.All'
+        }
+    }
+
+    It 'Should treat paged PIM dictionary rows as rows, not Graph envelopes' {
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                @{
+                    id               = 'eligibility-1'
+                    principalId      = 'user-1'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                    roleDefinition   = @{ displayName = 'Global Reader' }
+                },
+                @{
+                    id               = 'eligibility-2'
+                    principalId      = 'user-1'
+                    roleDefinitionId = 'role-2'
+                    directoryScopeId = '/'
+                    roleDefinition   = @{ displayName = 'Intune Administrator' }
+                }
+            )
+        } -ParameterFilter {
+            $Uri -like '*roleEligibilityScheduleInstances*' -and $All
+        }
+
+        $roles = Get-InTUIPimEligibleDirectoryRole
+
+        $roles | Should -HaveCount 2
+        $roles.DisplayName | Should -Contain 'Global Reader'
+        $roles.DisplayName | Should -Contain 'Intune Administrator'
+    }
+
+    It 'Should fall back to role eligibility schedules when schedule instances do not convert' {
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                [pscustomobject]@{
+                    id               = 'missing-principal'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                }
+            )
+        } -ParameterFilter { $Uri -like '*roleEligibilityScheduleInstances*' }
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                [pscustomobject]@{
+                    id               = 'schedule-1'
+                    principalId      = 'user-1'
+                    roleDefinitionId = 'role-1'
+                    directoryScopeId = '/'
+                    memberType       = 'Direct'
+                    status           = 'Provisioned'
+                }
+            )
+        } -ParameterFilter { $Uri -like '*roleEligibilitySchedules*' }
+        Mock Invoke-InTUIGraphRequest {
+            return @(
+                [pscustomobject]@{
+                    id          = 'role-1'
+                    displayName = 'Global Reader'
+                }
+            )
+        } -ParameterFilter { $Uri -like '*roleDefinitions*' }
+
+        $roles = Get-InTUIPimEligibleDirectoryRole
+
+        $roles | Should -HaveCount 1
+        $roles[0].DisplayName | Should -Be 'Global Reader'
+        $roles[0].PrincipalId | Should -Be 'user-1'
+    }
+
+    It 'Should bypass cache when loading PIM active roles' {
+        Mock Invoke-InTUIGraphRequest { return @() } -ParameterFilter {
+            $Uri -like '*roleAssignmentScheduleInstances*' -and $Beta -and $All -and $NoCache
+        }
+
+        Get-InTUIPimActiveDirectoryRole | Should -BeNullOrEmpty
+
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '*roleAssignmentScheduleInstances*' -and $Beta -and $All -and $NoCache
+        }
+    }
+
+    It 'Should exclude already-active roles by role definition and scope' {
+        $eligible = @(
+            [pscustomobject]@{ DisplayName = 'Global Reader'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ DisplayName = 'Security Reader'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/administrativeUnits/au-1'; AppScopeId = $null }
+        )
+        $active = @(
+            [pscustomobject]@{ DisplayName = 'Global Reader'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+
+        $result = Select-InTUIPimActivatableRole -EligibleRoles $eligible -ActiveRoles $active
+
+        $result | Should -HaveCount 1
+        $result[0].DisplayName | Should -Be 'Security Reader'
+    }
+
+    It 'Should keep eligible roles visible when active assignments are also present' {
+        $eligible = @(
+            [pscustomobject]@{ DisplayName = 'Global Administrator'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ DisplayName = 'Intune Administrator'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ DisplayName = 'User Administrator'; RoleDefinitionId = 'role-3'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ DisplayName = 'Global Reader'; RoleDefinitionId = 'role-4'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+        $active = @(
+            [pscustomobject]@{ DisplayName = 'Global Administrator'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+
+        $availableRoles = @($eligible)
+
+        $active | Should -HaveCount 1
+        $availableRoles | Should -HaveCount 4
+        $availableRoles.DisplayName | Should -Contain 'Intune Administrator'
+        $availableRoles.DisplayName | Should -Contain 'User Administrator'
+        $availableRoles.DisplayName | Should -Contain 'Global Reader'
+    }
+
+    It 'Should label active roles in the activation picker' {
+        $role = [pscustomobject]@{
+            DisplayName      = 'Global Reader'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+        }
+        $activeRoleKeys = @{}
+        $activeRoleKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
+
+        $label = Get-InTUIPimRoleChoiceLabel -Role $role -ActiveRoleKeys $activeRoleKeys
+
+        $label | Should -Be '[white]Global Reader[/] [green]| Active[/] [grey]| Scope: Tenant[/]'
+    }
+
+    It 'Should omit the active label for inactive roles in the activation picker' {
+        $role = [pscustomobject]@{
+            DisplayName      = 'User Administrator'
+            RoleDefinitionId = 'role-2'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+        }
+
+        $label = Get-InTUIPimRoleChoiceLabel -Role $role
+
+        $label | Should -Be '[white]User Administrator[/] [grey]| Scope: Tenant[/]'
+    }
+
+    It 'Should summarize active roles for the activation view' {
+        $roles = @(
+            [pscustomobject]@{ DisplayName = 'Intune Administrator'; DirectoryScopeId = '/'; AppScopeId = $null; RoleDefinitionId = 'role-2' },
+            [pscustomobject]@{ DisplayName = 'Global Reader'; DirectoryScopeId = '/'; AppScopeId = $null; RoleDefinitionId = 'role-1' }
+        )
+
+        $summary = Get-InTUIPimActiveRoleSummary -Roles $roles
+
+        $summary | Should -Be "[grey]Active now:[/]`n  [green]Global Reader[/] [grey](Tenant)[/]`n  [green]Intune Administrator[/] [grey](Tenant)[/]"
+    }
+
+    It 'Should include expiry details for active roles that have an end time' {
+        $roles = @(
+            [pscustomobject]@{
+                DisplayName      = 'Global Reader'
+                DirectoryScopeId = '/'
+                AppScopeId       = $null
+                RoleDefinitionId = 'role-1'
+                EndDateTime      = [DateTime]::UtcNow.AddHours(2).ToString('o')
+            }
+        )
+
+        $summary = Get-InTUIPimActiveRoleSummary -Roles $roles
+
+        $summary | Should -Match "^\[grey\]Active now:\[/\]\r?\n  \[green\]Global Reader\[/\] \[grey\]\(Tenant \| Expires: "
+        $summary | Should -Match 'left\)\)\[/\]$'
+    }
+
+    It 'Should show none when there are no active roles to summarize' {
+        $summary = Get-InTUIPimActiveRoleSummary
+
+        $summary | Should -Be '[grey]Active now:[/] [grey]None[/]'
+    }
+
+    It 'Should build selfActivate request body preserving directory scope' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/administrativeUnits/au-1'
+            AppScopeId       = $null
+        }
+        $start = [datetime]'2026-05-17T20:00:00Z'
+
+        $body = New-InTUIPimActivationRequestBody -Role $role -Hours 3 -Reason 'INC12345' -StartDateTime $start
+
+        $body.action | Should -Be 'selfActivate'
+        $body.principalId | Should -Be 'user-1'
+        $body.roleDefinitionId | Should -Be 'role-1'
+        $body.directoryScopeId | Should -Be '/administrativeUnits/au-1'
+        $body.justification | Should -Be 'INC12345'
+        $body.scheduleInfo.expiration.type | Should -Be 'afterDuration'
+        $body.scheduleInfo.expiration.duration | Should -Be 'PT3H'
+    }
+
+    It 'Should throw when building an activation body with an empty reason' {
+        $role = [pscustomobject]@{
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+        }
+
+        { New-InTUIPimActivationRequestBody -Role $role -Hours 1 -Reason ' ' } | Should -Throw
+    }
+
+    It 'Should throw when building an activation body without a principal id' {
+        $role = [pscustomobject]@{
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+        }
+
+        { New-InTUIPimActivationRequestBody -Role $role -Hours 1 -Reason 'INC12345' } | Should -Throw
+    }
+
+    It 'Should throw when building an activation body without a role definition id' {
+        $role = [pscustomobject]@{
+            PrincipalId      = 'user-1'
+            DirectoryScopeId = '/'
+        }
+
+        { New-InTUIPimActivationRequestBody -Role $role -Hours 1 -Reason 'INC12345' } | Should -Throw
+    }
+
+    It 'Should build selfDeactivate request body preserving directory scope' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/administrativeUnits/au-1'
+            AppScopeId       = $null
+        }
+
+        $body = New-InTUIPimDeactivationRequestBody -Role $role -Reason 'Done'
+
+        $body.action | Should -Be 'selfDeactivate'
+        $body.principalId | Should -Be 'user-1'
+        $body.roleDefinitionId | Should -Be 'role-1'
+        $body.directoryScopeId | Should -Be '/administrativeUnits/au-1'
+        $body.targetScheduleId | Should -Be 'assignment-1'
+        $body.justification | Should -Be 'Done'
+        $body.ContainsKey('scheduleInfo') | Should -BeFalse
+    }
+
+    It 'Should allow selfDeactivate request body without a reason' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+        }
+
+        $body = New-InTUIPimDeactivationRequestBody -Role $role -Reason ' '
+
+        $body.action | Should -Be 'selfDeactivate'
+        $body.ContainsKey('justification') | Should -BeFalse
+    }
+
+    It 'Should throw when building a deactivation body without a principal id' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+        }
+
+        { New-InTUIPimDeactivationRequestBody -Role $role } | Should -Throw
+    }
+
+    It 'Should throw when building a deactivation body without an active assignment id' {
+        $role = [pscustomobject]@{
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+        }
+
+        { New-InTUIPimDeactivationRequestBody -Role $role } | Should -Throw
+    }
+
+    It 'Should continue activating remaining roles after one failure' {
+        $roles = @(
+            [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ Id = 'assignment-2'; DisplayName = 'Security Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+        $callCount = 0
+        Mock Invoke-InTUIGraphRequest {
+            $script:LastGraphError = [pscustomobject]@{ Message = 'Denied by policy' }
+            return $null
+        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-1' }
+        Mock Invoke-InTUIGraphRequest {
+            $callCount++
+            return [pscustomobject]@{ id = 'request-2'; status = 'Granted' }
+        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-2' }
+
+        $results = Invoke-InTUIPimRoleActivation -Roles $roles -Hours 1 -Reason 'INC12345 investigating a device'
+
+        $results | Should -HaveCount 2
+        $results[0].Status | Should -Be 'Failed'
+        $results[0].Error | Should -Be 'Denied by policy'
+        $results[1].Status | Should -Be 'Granted'
+        $results[1].RequestId | Should -Be 'request-2'
+    }
+
+    It 'Should not log full reason text when activating roles' {
+        $testLogDir = Join-Path $TestDrive "logs_$(Get-Random)"
+        New-Item -Path $testLogDir -ItemType Directory -Force | Out-Null
+        Initialize-InTUILog -LogDirectory $testLogDir
+        $role = [pscustomobject]@{
+            DisplayName      = 'Global Reader'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+        }
+        Mock Invoke-InTUIGraphRequest {
+            return [pscustomobject]@{ id = 'request-1'; status = 'Granted' }
+        }
+
+        Invoke-InTUIPimRoleActivation -Roles @($role) -Hours 1 -Reason 'INC12345 investigating highly sensitive customer issue'
+
+        $content = Get-Content $script:LogFilePath -Raw
+        $content | Should -Not -Match 'highly sensitive customer issue'
+        $content | Should -Match 'redacted'
+    }
+
+    It 'Should continue deactivating remaining roles after one failure' {
+        $roles = @(
+            [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ Id = 'assignment-2'; DisplayName = 'Security Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+        Mock Invoke-InTUIGraphRequest {
+            $script:LastGraphError = [pscustomobject]@{ Message = 'Denied by policy' }
+            return $null
+        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-1' }
+        Mock Invoke-InTUIGraphRequest {
+            return [pscustomobject]@{ id = 'request-2'; status = 'Provisioned' }
+        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-2' }
+
+        $results = Invoke-InTUIPimRoleDeactivation -Roles $roles -Reason 'Done'
+
+        $results | Should -HaveCount 2
+        $results[0].Status | Should -Be 'Failed'
+        $results[0].Error | Should -Be 'Denied by policy'
+        $results[1].Status | Should -Be 'Provisioned'
+        $results[1].RequestId | Should -Be 'request-2'
+    }
+
+    It 'Should mark deactivation results when active role disappears' {
+        $result = [pscustomobject]@{
+            Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
+            Status = 'Provisioned'
+        }
+
+        Update-InTUIPimDeactivationResultsFromActiveRoles -Results @($result) -ActiveRoles @()
+
+        $result.Status | Should -Be 'Deactivated'
     }
 }

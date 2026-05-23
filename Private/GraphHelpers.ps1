@@ -1,3 +1,72 @@
+function Get-InTUIGraphConnectionDisplay {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Context,
+
+        [Parameter()]
+        [string]$ClientId,
+
+        [Parameter()]
+        [switch]$ClientCredential
+    )
+
+    $connectionType = if ($ClientCredential -or [string]$Context.AuthType -eq 'AppOnly') { 'Service Principal' } else { 'User' }
+    $account = if ($connectionType -eq 'Service Principal') {
+        $Context.AppName ?? $ClientId ?? 'Service Principal'
+    }
+    else {
+        $Context.Account ?? 'Unknown'
+    }
+
+    return [pscustomobject]@{
+        Account        = $account
+        ConnectionType = $connectionType
+    }
+}
+
+function Show-InTUIGraphScopes {
+    [CmdletBinding()]
+    param()
+
+    if (-not $script:Connected) {
+        Show-InTUIWarning "Not connected to Microsoft Graph."
+        Read-InTUIKey
+        return
+    }
+
+    $context = Get-MgContext -ErrorAction SilentlyContinue
+    if (-not $context) {
+        Show-InTUIWarning "No active Microsoft Graph context found."
+        Read-InTUIKey
+        return
+    }
+
+    $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context
+    $scopes = @($context.Scopes | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
+
+    if ($scopes.Count -eq 0) {
+        Show-InTUIWarning "The current Microsoft Graph context does not report any scopes."
+        Read-InTUIKey
+        return
+    }
+
+    $content = @(
+        "[grey]Tenant:[/] $($context.TenantId ?? 'Unknown')"
+        "[grey]Account:[/] $($connectionDisplay.Account)"
+        "[grey]Auth:[/] $($connectionDisplay.ConnectionType)"
+        ''
+        "[grey]Scopes:[/]"
+    )
+
+    foreach ($scope in $scopes) {
+        $content += "- $scope"
+    }
+
+    Show-InTUIPanel -Title "[blue]Current Graph Scopes[/]" -Content ($content -join "`n") -BorderColor Blue
+    Read-InTUIKey
+}
+
 function Connect-InTUIGraph {
     <#
     .SYNOPSIS
@@ -48,6 +117,7 @@ function Connect-InTUIGraph {
         [switch]$UseDeviceCode
     )
 
+    $script:UseDeviceCode = $UseDeviceCode.IsPresent
     $script:CloudEnvironment = $Environment
     $envConfig = $script:CloudEnvironments[$Environment]
     $script:GraphBaseUrl = $envConfig.GraphBaseUrl
@@ -70,25 +140,20 @@ function Connect-InTUIGraph {
         if ($useClientCredential) {
             $secureSecret = ConvertTo-SecureString -String $ClientSecret -AsPlainText -Force
             $credential = [System.Management.Automation.PSCredential]::new($ClientId, $secureSecret)
-            Connect-MgGraph -TenantId $TenantId -ClientSecretCredential $credential -NoWelcome -Environment $envConfig.MgEnvironment
-        }
-        elseif ($UseDeviceCode) {
-            $params = @{
-                Scopes        = $Scopes
-                UseDeviceCode = $true
-                NoWelcome     = $true
-                Environment   = $envConfig.MgEnvironment
-            }
-            if ($TenantId) { $params['TenantId'] = $TenantId }
-            Connect-MgGraph @params
+            Connect-MgGraph -TenantId $TenantId -ClientSecretCredential $credential -NoWelcome:$true -Environment $envConfig.MgEnvironment
         }
         else {
             $params = @{
-                Scopes      = $Scopes
-                NoWelcome   = $true
-                Environment = $envConfig.MgEnvironment
+                Scopes       = $Scopes
+                ContextScope = 'Process'
+                NoWelcome    = $true
+                Environment  = $envConfig.MgEnvironment
             }
             if ($TenantId) { $params['TenantId'] = $TenantId }
+            if ($UseDeviceCode) {
+                $params['UseDeviceCode'] = $true
+            }
+
             Connect-MgGraph @params
         }
 
@@ -97,11 +162,14 @@ function Connect-InTUIGraph {
 
         $script:Connected = $true
         $script:TenantId = $context.TenantId
-        $script:Account = $context.Account ?? $ClientId
+        $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context -ClientId $ClientId -ClientCredential:$useClientCredential
+        $script:Account = $connectionDisplay.Account
+        $script:ConnectionType = $connectionDisplay.ConnectionType
         Write-InTUILog -Message "Connected to Microsoft Graph" -Context @{
-            TenantId    = $context.TenantId
-            Account     = $script:Account
-            Environment = $Environment
+            TenantId       = $context.TenantId
+            Account        = $script:Account
+            ConnectionType = $script:ConnectionType
+            Environment    = $Environment
         }
         return $true
     }
@@ -109,6 +177,198 @@ function Connect-InTUIGraph {
         Write-InTUILog -Level 'ERROR' -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)"
         Write-InTUIText "[red]Failed to connect to Microsoft Graph: $($_.Exception.Message)[/]"
         return $false
+    }
+}
+
+function Reconnect-InTUIGraph {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string[]]$Scopes,
+
+        [Parameter()]
+        [string]$TenantId,
+
+        [Parameter()]
+        [ValidateSet('Global', 'USGov', 'USGovDoD', 'China')]
+        [string]$Environment,
+
+        [Parameter()]
+        [switch]$UseDeviceCode
+    )
+
+    $context = Get-MgContext -ErrorAction SilentlyContinue
+    $currentScopes = if ($context) {
+        @($context.Scopes | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Sort-Object -Unique)
+    }
+    else {
+        @()
+    }
+
+    if (-not $PSBoundParameters.ContainsKey('TenantId') -and -not [string]::IsNullOrWhiteSpace([string]$script:TenantId)) {
+        $TenantId = $script:TenantId
+    }
+
+    if (-not $PSBoundParameters.ContainsKey('Environment')) {
+        $Environment = if ([string]::IsNullOrWhiteSpace([string]$script:CloudEnvironment)) { 'Global' } else { $script:CloudEnvironment }
+    }
+
+    if (-not $PSBoundParameters.ContainsKey('Scopes')) {
+        $Scopes = $currentScopes
+    }
+
+    $scopeList = @($Scopes)
+
+    if (-not $PSBoundParameters.ContainsKey('UseDeviceCode') -and $script:UseDeviceCode) {
+        $UseDeviceCode = [switch]$true
+    }
+
+    Write-InTUILog -Message 'Reconnecting to Microsoft Graph' -Context @{
+        TenantId      = $TenantId
+        Environment   = $Environment
+        ScopeCount    = $scopeList.Count
+        UseDeviceCode = $UseDeviceCode.IsPresent
+    }
+
+    Disconnect-MgGraph -ErrorAction SilentlyContinue
+    $script:Connected = $false
+
+    $connectParams = @{ Environment = $Environment }
+    if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
+        $connectParams['TenantId'] = $TenantId
+    }
+    if ($scopeList.Count -gt 0) {
+        $connectParams['Scopes'] = $scopeList
+    }
+    if ($UseDeviceCode) {
+        $connectParams['UseDeviceCode'] = $true
+    }
+
+    return (Connect-InTUIGraph @connectParams)
+}
+
+function Get-InTUIGraphErrorRawDetails {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+
+    $rawDetails = $ErrorRecord.ErrorDetails.Message
+    if (-not [string]::IsNullOrWhiteSpace($rawDetails)) {
+        return $rawDetails
+    }
+
+    $responseContent = $ErrorRecord.Exception.Response?.Content
+    if ($null -eq $responseContent) {
+        return $null
+    }
+
+    try {
+        return $responseContent.ReadAsStringAsync().GetAwaiter().GetResult()
+    }
+    catch {
+        return $null
+    }
+}
+
+function Get-InTUIIntuneNestedErrorMessage {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string]$Text
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return $null
+    }
+
+    $nestedCodeMatch = [regex]::Match($Text, '(?:\\"|")ErrorCode(?:\\"|")\s*:\s*(?:\\"|")(?<code>[^"\\]+)')
+    $activityIdMatch = [regex]::Match($Text, 'Activity ID:\s*(?<activityId>[0-9a-fA-F-]{36})')
+    if (-not $nestedCodeMatch.Success -or -not $activityIdMatch.Success) {
+        return $null
+    }
+
+    return "$($nestedCodeMatch.Groups['code'].Value): Intune service rejected the request. Activity ID: $($activityIdMatch.Groups['activityId'].Value)"
+}
+
+function ConvertFrom-InTUIGraphErrorJson {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string]$RawDetails
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RawDetails)) {
+        return $null
+    }
+
+    try {
+        $errorDetail = $RawDetails | ConvertFrom-Json
+    }
+    catch {
+        return $null
+    }
+
+    $intuneMessage = Get-InTUIIntuneNestedErrorMessage -Text $RawDetails
+    if ($intuneMessage) {
+        return $intuneMessage
+    }
+
+    if ($errorDetail.error) {
+        $code = [string]$errorDetail.error.code
+        $message = [string]$errorDetail.error.message
+        if ([string]::IsNullOrWhiteSpace($code)) {
+            return $message
+        }
+
+        return "$code`: $message"
+    }
+
+    if ($errorDetail.message) {
+        return [string]$errorDetail.message
+    }
+
+    return $RawDetails
+}
+
+function Get-InTUIGraphErrorMessage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+
+    $errorMessage = $ErrorRecord.Exception.Message
+    $rawDetails = Get-InTUIGraphErrorRawDetails -ErrorRecord $ErrorRecord
+    $errorText = $rawDetails
+
+    if ([string]::IsNullOrWhiteSpace($errorText) -and $errorMessage -match '\{"error"') {
+        $jsonStart = $errorMessage.IndexOf('{"error"')
+        if ($jsonStart -ge 0) {
+            $rawDetails = $errorMessage.Substring($jsonStart)
+            $errorText = $rawDetails
+        }
+    }
+
+    $parsedErrorMessage = (ConvertFrom-InTUIGraphErrorJson -RawDetails $errorText) ??
+        (Get-InTUIIntuneNestedErrorMessage -Text $errorText) ??
+        (Get-InTUIIntuneNestedErrorMessage -Text $errorMessage)
+
+    if ($parsedErrorMessage) {
+        $errorMessage = $parsedErrorMessage
+    }
+
+    if ([string]::IsNullOrWhiteSpace($errorMessage)) {
+        $errorMessage = "Request failed (HTTP $($ErrorRecord.Exception.Response.StatusCode))"
+        if ($ErrorRecord.Exception.Response.ReasonPhrase) {
+            $errorMessage += " - $($ErrorRecord.Exception.Response.ReasonPhrase)"
+        }
+    }
+
+    return [pscustomobject]@{
+        Message = $errorMessage
+        RawBody = $rawDetails
     }
 }
 
@@ -139,7 +399,17 @@ function Invoke-InTUIGraphRequest {
         [int]$Top = 0,
 
         [Parameter()]
-        [hashtable]$Headers
+        [hashtable]$Headers,
+
+        [Parameter()]
+        [ValidateRange(1, 10000)]
+        [int]$MaxPages = 500,
+
+        [Parameter()]
+        [switch]$NoCache,
+
+        [Parameter()]
+        [switch]$SuppressErrorOutput
     )
 
     if (-not $script:Connected) {
@@ -163,7 +433,7 @@ function Invoke-InTUIGraphRequest {
     }
 
     # Check cache for GET requests
-    if ($Method -eq 'GET' -and $script:CacheEnabled) {
+    if ($Method -eq 'GET' -and $script:CacheEnabled -and -not $NoCache) {
         $cached = Get-InTUICachedResponse -Uri $fullUri -Method $Method -Beta:$Beta
         if ($null -ne $cached) {
             return $cached
@@ -176,11 +446,6 @@ function Invoke-InTUIGraphRequest {
         Beta = [bool]$Beta
         All = [bool]$All
         Environment = $script:CloudEnvironment
-    }
-
-    # Record action for script recording (only write operations)
-    if ($script:RecordingEnabled -and $Method -ne 'GET') {
-        Add-InTUIRecordedAction -Method $Method -Uri $Uri -Body $Body -Beta:$Beta
     }
 
     $params = @{
@@ -211,6 +476,10 @@ function Invoke-InTUIGraphRequest {
             $pageCount = 1
             while ($response.'@odata.nextLink') {
                 $pageCount++
+                if ($pageCount -gt $MaxPages) {
+                    throw "Graph pagination exceeded max page limit of $MaxPages for '$fullUri'."
+                }
+
                 Write-InTUILog -Message "Fetching pagination page $pageCount" -Context @{ NextLink = $response.'@odata.nextLink' }
                 $response = Invoke-MgGraphRequest -Uri $response.'@odata.nextLink' -Method GET -OutputType PSObject
                 if ($response.value) {
@@ -221,7 +490,7 @@ function Invoke-InTUIGraphRequest {
             Write-InTUILog -Message "Graph API request completed" -Context @{ TotalResults = $allResults.Count; Pages = $pageCount }
 
             # Cache the paginated results
-            if ($script:CacheEnabled) {
+            if ($script:CacheEnabled -and -not $NoCache) {
                 Set-InTUICachedResponse -Uri $fullUri -Data $allResults -Method $Method -Beta:$Beta
             }
 
@@ -232,7 +501,7 @@ function Invoke-InTUIGraphRequest {
         Write-InTUILog -Message "Graph API request completed" -Context @{ ResultCount = $resultCount }
 
         # Cache single-page response
-        if ($Method -eq 'GET' -and $script:CacheEnabled) {
+        if ($Method -eq 'GET' -and $script:CacheEnabled -and -not $NoCache) {
             Set-InTUICachedResponse -Uri $fullUri -Data $response -Method $Method -Beta:$Beta
         }
 
@@ -240,31 +509,19 @@ function Invoke-InTUIGraphRequest {
         return ($response ?? $true)
     }
     catch {
-        $errorMessage = $_.Exception.Message
-        if ($_.ErrorDetails.Message) {
-            try {
-                $errorDetail = $_.ErrorDetails.Message | ConvertFrom-Json
-                $errorMessage = "$($errorDetail.error.code): $($errorDetail.error.message)"
-            }
-            catch {
-                $errorMessage = $_.ErrorDetails.Message
-            }
-        }
-        # Fallback if message is still empty
-        if ([string]::IsNullOrWhiteSpace($errorMessage)) {
-            $errorMessage = "Request failed (HTTP $($_.Exception.Response.StatusCode))"
-            if ($_.Exception.Response.ReasonPhrase) {
-                $errorMessage += " - $($_.Exception.Response.ReasonPhrase)"
-            }
-        }
+        $graphError = Get-InTUIGraphErrorMessage -ErrorRecord $_
+        $errorMessage = $graphError.Message
         Write-InTUILog -Level 'ERROR' -Message "Graph API Error: $errorMessage" -Context @{ Uri = $fullUri; Method = $Method }
         $script:LastGraphError = [pscustomobject]@{
             Message    = $errorMessage
             Uri        = $fullUri
             Method     = $Method
             StatusCode = $_.Exception.Response.StatusCode
+            RawBody    = $graphError.RawBody
         }
-        Write-InTUIText "[red]Graph API Error: $errorMessage[/]"
+        if (-not $SuppressErrorOutput) {
+            Write-InTUIText "[red]Graph API Error: $errorMessage[/]"
+        }
         return $null
     }
 }

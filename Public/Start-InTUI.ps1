@@ -75,7 +75,9 @@ function Start-InTUI {
         if ($context) {
             $script:Connected = $true
             $script:TenantId = $context.TenantId
-            $script:Account = $context.Account ?? $ClientId ?? 'ServicePrincipal'
+            $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context -ClientId $ClientId
+            $script:Account = $connectionDisplay.Account
+            $script:ConnectionType = $connectionDisplay.ConnectionType
             if ($context.Environment) {
                 $script:CloudEnvironment = $context.Environment
                 $envConfig = $script:CloudEnvironments[$context.Environment]
@@ -133,11 +135,11 @@ function Start-InTUI {
             }
             @{
                 Title = 'Tools'
-                Items = @('Global Search', 'Bookmarks', 'Recent History', "What's Applied?", 'Assignment Conflicts', 'Command Palette', 'Live Dashboard', 'Script Recording', 'Settings')
+                Items = @('Global Search', 'Recent History', "What's Applied?", 'Assignment Conflicts', 'Live Dashboard', 'Settings')
             }
             @{
                 Title = 'Session'
-                Items = @('Refresh Dashboard', 'Switch Tenant', 'Switch Cloud Environment', 'Help', 'Exit')
+                Items = @('Refresh Dashboard', 'Current Graph Scopes', 'Switch Tenant', 'Switch Cloud Environment', 'Help', 'Exit')
             }
         )
 
@@ -214,10 +216,6 @@ function Start-InTUI {
                 Write-InTUILog -Message "Opening Global Search"
                 Invoke-InTUIGlobalSearch
             }
-            'Bookmarks' {
-                Write-InTUILog -Message "Opening Bookmarks"
-                Show-InTUIBookmarks
-            }
             'Recent History' {
                 Write-InTUILog -Message "Opening Recent History"
                 Show-InTUIRecentHistory
@@ -230,18 +228,10 @@ function Start-InTUI {
                 Write-InTUILog -Message "Opening Assignment Conflicts"
                 Show-InTUIAssignmentConflictView
             }
-            'Command Palette' {
-                Write-InTUILog -Message "Opening Command Palette"
-                Show-InTUICommandPalette
-            }
             'Live Dashboard' {
                 Write-InTUILog -Message "Starting Live Dashboard"
                 $interval = $script:InTUIConfig.RefreshInterval
                 Start-InTUIAutoRefresh -IntervalSeconds $interval
-            }
-            'Script Recording' {
-                Write-InTUILog -Message "Opening Script Recording menu"
-                Show-InTUIRecordingMenu
             }
             'Settings' {
                 Write-InTUILog -Message "Opening Settings"
@@ -254,6 +244,10 @@ function Start-InTUI {
             'Refresh Dashboard' {
                 Write-InTUILog -Message "Refreshing dashboard"
                 continue
+            }
+            'Current Graph Scopes' {
+                Write-InTUILog -Message "Showing current Graph scopes"
+                Show-InTUIGraphScopes
             }
             'Switch Tenant' {
                 $newTenant = Read-InTUITextInput -Message "[blue]Enter Tenant ID or domain[/]"

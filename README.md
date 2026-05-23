@@ -37,11 +37,7 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
 ### Tools
 
 - **Global Search** - Search across devices, apps, users, and groups simultaneously
-- **Command Palette** - Quick navigation to any view via fuzzy search
-- **Keyboard Shortcuts** - Vim-style navigation with shortcut bar and help overlay
-- **Bookmarks** - Save and recall frequent navigation paths
 - **Navigation History** - Recently visited views for quick re-navigation
-- **Script Recording** - Record Graph API actions and export as replayable PowerShell scripts
 - **Caching** - Local response caching with configurable TTL for faster navigation
 - **Assignment Conflicts** - Detect groups targeted by multiple policies with conflicting settings
 - **Error Code Lookup** - Maps common Intune error codes to descriptions and remediation steps
@@ -100,6 +96,36 @@ Connect-InTUI -UseDeviceCode
 Connect-InTUI -Interactive
 ```
 
+## Authentication Notes
+
+InTUI supports both delegated user sessions and app-only service principal sessions.
+
+- **Delegated user session** - Browser or device-code sign-in through `Connect-MgGraph`. This is the mode used by the interactive connection wizard.
+- **Service principal session** - App registration with `TenantId`, `ClientId`, and `ClientSecret`.
+
+### Known Intune Authorization Issue
+
+We have seen tenants where delegated user sessions can successfully sign in to Microsoft Graph, but Intune-backed `deviceManagement/*` requests still fail with `401 Unauthorized` or nested Intune `Forbidden` errors. In the same tenant:
+
+- the Intune portal can still work
+- a custom app registration using service principal auth can still work
+- the failure is isolated to the delegated Graph client session
+
+This has been most visible after moving an admin account from permanent directory roles to PIM-eligible roles. A successful PIM elevation and Graph sign-in do not always mean the downstream Intune delegated authorization path has refreshed yet.
+
+### What To Try
+
+1. Reconnect after PIM activation so a fresh delegated token is acquired.
+2. Wait a few minutes after PIM activation and reconnect again.
+3. Recheck enterprise app consent for the delegated Graph client if the problem persists.
+4. Use a service principal / app registration for automation or as a workaround when delegated Intune calls remain blocked.
+
+### Practical Guidance
+
+- Prefer delegated auth when you want an interactive, user-scoped session.
+- Prefer a service principal when you need reliable unattended access or when delegated Intune authorization is inconsistent in your tenant.
+- If delegated auth fails but service principal auth succeeds, the issue is usually in the delegated app/session authorization path rather than the Graph endpoint itself.
+
 ## Project Structure
 
 ```text
@@ -131,11 +157,8 @@ InTUI/
 │   ├── TenantProfiles.ps1    # Multi-tenant profile switching
 │   ├── BulkOperations.ps1    # Bulk device actions and CSV export
 │   ├── Cache.ps1             # Local response caching with TTL
-│   ├── ScriptRecording.ps1   # Record and export Graph API actions
-│   ├── KeyboardShortcuts.ps1 # Shortcut bar and help overlay
-│   ├── Bookmarks.ps1         # Bookmark management
+│   ├── KeyboardShortcuts.ps1 # Help display
 │   ├── GlobalSearch.ps1      # Cross-entity search
-│   ├── CommandPalette.ps1    # Fuzzy search navigation to any view
 │   ├── NavigationHistory.ps1 # Recently visited view tracking
 │   ├── AssignmentConflicts.ps1# Multi-policy conflict detection
 │   └── ErrorCodeLookup.ps1   # Intune error code descriptions and remediation

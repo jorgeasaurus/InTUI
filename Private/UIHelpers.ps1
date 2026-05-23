@@ -122,6 +122,7 @@ function Show-InTUIHeader {
         $infoLines = @(
             @{ Label = 'Env'; Value = $envLabel }
             @{ Label = 'Tenant'; Value = $tenant }
+            @{ Label = 'Auth'; Value = if ($script:ConnectionType) { $script:ConnectionType } else { 'User' } }
             @{ Label = 'Account'; Value = $account }
         )
         $maxLabel = ($infoLines | ForEach-Object { $_.Label.Length } | Measure-Object -Maximum).Maximum
@@ -275,7 +276,7 @@ function Show-InTUIMultiSelect {
             $selected += $Choices[$idx]
         }
     }
-    return , $selected
+    return $selected
 }
 
 function Get-InTUIChoiceMap {

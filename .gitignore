@@ -3,3 +3,8 @@ build/
 .secrets.DS_Store
 .secrets
 .DS_Store
+tasks/
+create-intui-app-registration.ps1
+secret.ps1
+TestResults/graph-cli-signins.json
+TestResults/jorge-signins.json

@@ -4,7 +4,7 @@
 # InTUI - Intune Terminal User Interface
 # A custom ANSI-based TUI for Microsoft Intune management
 
-$script:InTUIVersion = '1.0.1'
+$script:InTUIVersion = '1.0.2'
 $script:PageSize = 50
 $script:Connected = $false
 $script:CloudEnvironment = 'Global'
@@ -13,15 +13,6 @@ $script:CloudEnvironment = 'Global'
 $script:CachePath = Join-Path $HOME '.intui_cache'
 $script:CacheEnabled = $true
 $script:CacheTTL = 300  # 5 minutes default
-
-# Recording settings
-$script:RecordingEnabled = $false
-$script:RecordedActions = $null
-$script:RecordingStartTime = $null
-$script:RecordingEndTime = $null
-
-# Bookmarks
-$script:BookmarksPath = Join-Path $HOME '.intui_bookmarks.json'
 
 # Navigation history
 $script:HistoryPath = Join-Path $HOME '.intui_history.json'

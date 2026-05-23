@@ -1,0 +1,88 @@
+$InTUITestBootstrap = {
+    $ProjectRoot = Split-Path -Parent $PSScriptRoot
+    Set-Variable -Name ProjectRoot -Value $ProjectRoot -Scope Script
+
+    $script:InTUIVersion = '1.0.2'
+    $script:PageSize = 50
+    $script:Connected = $false
+    $script:CloudEnvironment = 'Global'
+
+    $script:CloudEnvironments = @{
+        'Global' = @{
+            GraphBaseUrl  = 'https://graph.microsoft.com/v1.0'
+            GraphBetaUrl  = 'https://graph.microsoft.com/beta'
+            MgEnvironment = 'Global'
+            Label         = 'Commercial / GCC (Global)'
+        }
+        'USGov' = @{
+            GraphBaseUrl  = 'https://graph.microsoft.us/v1.0'
+            GraphBetaUrl  = 'https://graph.microsoft.us/beta'
+            MgEnvironment = 'USGov'
+            Label         = 'US Government (GCC High)'
+        }
+        'USGovDoD' = @{
+            GraphBaseUrl  = 'https://dod-graph.microsoft.us/v1.0'
+            GraphBetaUrl  = 'https://dod-graph.microsoft.us/beta'
+            MgEnvironment = 'USGovDoD'
+            Label         = 'US Government (DoD)'
+        }
+        'China' = @{
+            GraphBaseUrl  = 'https://microsoftgraph.chinacloudapi.cn/v1.0'
+            GraphBetaUrl  = 'https://microsoftgraph.chinacloudapi.cn/beta'
+            MgEnvironment = 'China'
+            Label         = 'China (21Vianet)'
+        }
+    }
+
+    $script:GraphBaseUrl = $script:CloudEnvironments['Global'].GraphBaseUrl
+    $script:GraphBetaUrl = $script:CloudEnvironments['Global'].GraphBetaUrl
+
+    function Invoke-MgGraphRequest {
+        param($Uri, $Method, $OutputType, $Body, $ContentType)
+        return @{ value = @() }
+    }
+
+    function Connect-MgGraph {
+        param(
+            [string[]]$Scopes,
+            [switch]$NoWelcome,
+            [string]$Environment,
+            [string]$TenantId,
+            [string]$ContextScope,
+            [switch]$UseDeviceCode,
+            [System.Management.Automation.PSCredential]$ClientSecretCredential
+        )
+    }
+
+    function Disconnect-MgGraph {
+        param()
+    }
+
+    function Get-MgContext {
+        return $null
+    }
+
+    . "$ProjectRoot/Private/AnsiPalette.ps1"
+    . "$ProjectRoot/Private/AnsiGradient.ps1"
+    . "$ProjectRoot/Private/AnsiWidth.ps1"
+    . "$ProjectRoot/Private/AnsiCapability.ps1"
+    . "$ProjectRoot/Private/RenderPanel.ps1"
+    . "$ProjectRoot/Private/Logging.ps1"
+    . "$ProjectRoot/Private/UIHelpers.ps1"
+    . "$ProjectRoot/Private/InputPrompt.ps1"
+    . "$ProjectRoot/Private/MenuArrowMulti.ps1"
+    . "$ProjectRoot/Private/GraphHelpers.ps1"
+    . "$ProjectRoot/Private/ReportHelpers.ps1"
+    . "$ProjectRoot/Private/AppIntentHelpers.ps1"
+    . "$ProjectRoot/Private/PimRoleActivation.ps1"
+    . "$ProjectRoot/Private/GlobalSearch.ps1"
+
+    . "$ProjectRoot/Views/Apps.ps1"
+    . "$ProjectRoot/Views/CompliancePolicies.ps1"
+    . "$ProjectRoot/Views/ConditionalAccess.ps1"
+    . "$ProjectRoot/Views/Dashboard.ps1"
+    . "$ProjectRoot/Views/Enrollment.ps1"
+    . "$ProjectRoot/Views/Groups.ps1"
+    . "$ProjectRoot/Views/PimRoleActivation.ps1"
+    . "$ProjectRoot/Views/Security.ps1"
+}
