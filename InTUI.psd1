@@ -25,15 +25,11 @@
             ProjectUri   = 'https://github.com/jorgeasaurus/InTUI'
             ReleaseNotes = @'
 1.0.2
-- Added delegated Entra ID PIM role activation and deactivation flows from the Security view.
-- Reauthenticated Microsoft Graph automatically after successful PIM activation and added delegated Intune read scopes needed for refreshed user sessions.
-- Labeled already-active eligible roles and showed active-role expiry details in the PIM activation picker.
-- Added a Session view for inspecting the current Graph account, auth type, tenant, and scopes.
-- Reduced repeated Intune authorization noise on the dashboard to a single actionable warning.
-- Removed Bookmarks, Command Palette, and Script Recording from the product surface, including hidden implementations and stale help text.
-- Simplified help content by dropping non-working shortcut guidance and keeping only supported navigation instructions.
-- Updated documentation to cover the delegated-user versus app-registration Intune authorization gap and the current workarounds.
-- Added and updated regression coverage for PIM activation/deactivation, reauthentication, active-role labeling, expiry summaries, dashboard auth warnings, and TUI rendering stability.
+- Added delegated Entra ID PIM role activation and deactivation from Security.
+- Refreshed Graph sessions after PIM activation and added a current Graph scopes view.
+- Improved Intune authorization warnings and documented delegated-user requirements.
+- Removed unused Bookmarks, Command Palette, and Script Recording surfaces.
+- Added regression coverage for PIM flows, dashboard warnings, and TUI rendering stability.
 '@
         }
     }
