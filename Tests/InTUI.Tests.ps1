@@ -9,76 +9,8 @@
 #>
 
 BeforeAll {
-    $ProjectRoot = Split-Path -Parent $PSScriptRoot
-
-    # Initialize module-scoped variables that would normally be set by InTUI.psm1
-    $script:InTUIVersion = '1.0.1'
-    $script:PageSize = 50
-    $script:Connected = $false
-    $script:CloudEnvironment = 'Global'
-
-    # Cloud environment definitions (same as InTUI.psm1)
-    $script:CloudEnvironments = @{
-        'Global' = @{
-            GraphBaseUrl  = 'https://graph.microsoft.com/v1.0'
-            GraphBetaUrl  = 'https://graph.microsoft.com/beta'
-            MgEnvironment = 'Global'
-            Label         = 'Commercial / GCC (Global)'
-        }
-        'USGov' = @{
-            GraphBaseUrl  = 'https://graph.microsoft.us/v1.0'
-            GraphBetaUrl  = 'https://graph.microsoft.us/beta'
-            MgEnvironment = 'USGov'
-            Label         = 'US Government (GCC High)'
-        }
-        'USGovDoD' = @{
-            GraphBaseUrl  = 'https://dod-graph.microsoft.us/v1.0'
-            GraphBetaUrl  = 'https://dod-graph.microsoft.us/beta'
-            MgEnvironment = 'USGovDoD'
-            Label         = 'US Government (DoD)'
-        }
-        'China' = @{
-            GraphBaseUrl  = 'https://microsoftgraph.chinacloudapi.cn/v1.0'
-            GraphBetaUrl  = 'https://microsoftgraph.chinacloudapi.cn/beta'
-            MgEnvironment = 'China'
-            Label         = 'China (21Vianet)'
-        }
-    }
-
-    $script:GraphBaseUrl = $script:CloudEnvironments['Global'].GraphBaseUrl
-    $script:GraphBetaUrl = $script:CloudEnvironments['Global'].GraphBetaUrl
-
-    # Stub out external dependencies that aren't available in test
-    function Invoke-MgGraphRequest {
-        param($Uri, $Method, $OutputType, $Body, $ContentType)
-        return @{ value = @() }
-    }
-    function Connect-MgGraph { param($Scopes, $NoWelcome, $Environment, $TenantId) }
-    function Get-MgContext { return $null }
-
-    # Dot-source the files under test
-    . "$ProjectRoot/Private/AnsiPalette.ps1"
-    . "$ProjectRoot/Private/AnsiGradient.ps1"
-    . "$ProjectRoot/Private/AnsiWidth.ps1"
-    . "$ProjectRoot/Private/AnsiCapability.ps1"
-    . "$ProjectRoot/Private/RenderPanel.ps1"
-    . "$ProjectRoot/Private/Logging.ps1"
-    . "$ProjectRoot/Private/UIHelpers.ps1"
-    . "$ProjectRoot/Private/InputPrompt.ps1"
-    . "$ProjectRoot/Private/MenuArrowMulti.ps1"
-    . "$ProjectRoot/Private/GraphHelpers.ps1"
-    . "$ProjectRoot/Private/ReportHelpers.ps1"
-    . "$ProjectRoot/Private/AppIntentHelpers.ps1"
-    . "$ProjectRoot/Private/GlobalSearch.ps1"
-
-    # Functions from Views that contain pure logic
-    . "$ProjectRoot/Views/Apps.ps1"
-    . "$ProjectRoot/Views/CompliancePolicies.ps1"
-    . "$ProjectRoot/Views/ConditionalAccess.ps1"
-    . "$ProjectRoot/Views/Dashboard.ps1"
-    . "$ProjectRoot/Views/Enrollment.ps1"
-    . "$ProjectRoot/Views/Groups.ps1"
-    . "$ProjectRoot/Views/Security.ps1"
+    . "$PSScriptRoot/TestBootstrap.ps1"
+    . $InTUITestBootstrap
 }
 
 Describe 'App Intent Response Conversion' {
@@ -143,7 +75,6 @@ Describe 'App Intent Response Conversion' {
         $result[0].displayName | Should -Be 'Company Portal'
     }
 }
-
 Describe 'Intune Report Response Conversion' {
     BeforeAll {
         $defaultFields = @('IntuneDeviceId', 'PolicyBaseTypeName', 'PolicyId', 'PolicyStatus', 'UPN', 'UserId', 'PspdpuLastModifiedTimeUtc', 'PolicyName', 'UnifiedPolicyType')
@@ -322,10 +253,20 @@ Describe 'Show-InTUIMultiSelect' {
     It 'Should return the first choice when the arrow menu returns index zero' {
         Mock Show-InTUIMenuArrowMulti -MockWith { return 0 }
 
-        $result = Show-InTUIMultiSelect -Title 'Select platforms' -Choices @('Windows', 'macOS')
+        $result = @(Show-InTUIMultiSelect -Title 'Select platforms' -Choices @('Windows', 'macOS'))
 
         $result | Should -HaveCount 1
         $result[0] | Should -Be 'Windows'
+    }
+
+    It 'Should return each selected choice as a separate pipeline item' {
+        Mock Show-InTUIMenuArrowMulti { return @(0, 2) }
+
+        $result = @(Show-InTUIMultiSelect -Title 'Select platforms' -Choices @('Windows', 'macOS', 'iOS'))
+
+        $result | Should -HaveCount 2
+        $result[0] | Should -Be 'Windows'
+        $result[1] | Should -Be 'iOS'
     }
 }
 
@@ -339,10 +280,17 @@ Describe 'Show-InTUIHeader' {
     }
 
     It 'Should support compact rendering for the dashboard shell' {
+        $script:Connected = $true
+        $script:TenantId = '00000000-0000-0000-0000-000000000000'
+        $script:Account = 'user@example.com'
+        $script:ConnectionType = 'User'
+        $script:CloudEnvironment = 'Global'
+
         Show-InTUIHeader
 
         $script:HeaderOutput[0] | Should -Match ([regex]::Escape([string][char]0x2500))
         $script:HeaderOutput -join "`n" | Should -Match 'Intune Terminal User Interface'
+        $script:HeaderOutput -join "`n" | Should -Match 'Auth'
 
         $script:HeaderOutput = @()
         Show-InTUIHeader -Compact
@@ -536,6 +484,81 @@ Describe 'Dashboard Overview Content' {
         Show-InTUIDashboard
 
         $script:DashboardLoadingClearOnComplete | Should -BeTrue
+    }
+
+    It 'Should bypass cache for Intune dashboard probes' {
+        Mock Show-InTUILoading -MockWith {
+            param($Title, $ScriptBlock, [switch]$ClearOnComplete)
+            & $ScriptBlock
+        }
+        Mock Show-InTUIPanel -MockWith { }
+        Mock Invoke-InTUIGraphRequest -MockWith { return @{ value = @(); '@odata.count' = 0 } }
+
+        Show-InTUIDashboard
+
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '/deviceManagement/managedDevices*' -and $Beta -and $NoCache
+        }
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '/deviceAppManagement/mobileApps*' -and $Beta -and $All -and $NoCache
+        }
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -eq '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -and $Beta -and $NoCache
+        }
+    }
+
+    It 'Should summarize Intune authorization failures into one dashboard warning' {
+        $script:DashboardWarning = $null
+        Mock Show-InTUILoading -MockWith {
+            param($Title, $ScriptBlock, [switch]$ClearOnComplete)
+            & $ScriptBlock
+        }
+        Mock Show-InTUIPanel -MockWith { }
+        Mock Show-InTUIWarning -MockWith {
+            param($Message)
+            $script:DashboardWarning = $Message
+        }
+        Mock Invoke-InTUIGraphRequest -MockWith {
+            param($Uri)
+            switch -Wildcard ($Uri) {
+                '/deviceManagement/managedDevices*' {
+                    $script:LastGraphError = [pscustomobject]@{ Message = 'Forbidden: Intune service rejected the request. Activity ID: 11111111-1111-1111-1111-111111111111' }
+                    return $null
+                }
+                '/deviceAppManagement/mobileApps*' {
+                    $script:LastGraphError = [pscustomobject]@{ Message = 'Forbidden: Intune service rejected the request. Activity ID: 22222222-2222-2222-2222-222222222222' }
+                    return $null
+                }
+                '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' {
+                    $script:LastGraphError = [pscustomobject]@{ Message = 'Forbidden: Intune service rejected the request. Activity ID: 33333333-3333-3333-3333-333333333333' }
+                    return $null
+                }
+                '/users*' {
+                    return @{ '@odata.count' = 2; value = @() }
+                }
+                '/groups*' {
+                    return @{ '@odata.count' = 62; value = @() }
+                }
+            }
+        }
+
+        Show-InTUIDashboard
+
+        $script:DashboardWarning | Should -Be 'Current permissions do not allow the required Intune API calls. Reconnect or wait for propagation, then verify Intune RBAC/admin consent if this persists.'
+        $script:DashboardWarning | Should -Not -Match '11111111-1111-1111-1111-111111111111'
+        $script:DashboardWarning | Should -Not -Match '22222222-2222-2222-2222-222222222222'
+        $script:DashboardWarning | Should -Not -Match '33333333-3333-3333-3333-333333333333'
+    }
+
+    It 'Should build a concise dashboard Intune authorization warning' {
+        $warning = Get-InTUIDashboardIntuneWarningMessage -Messages @(
+            'Forbidden: Intune service rejected the request. Activity ID: 11111111-1111-1111-1111-111111111111',
+            'Forbidden: Intune service rejected the request. Activity ID: 22222222-2222-2222-2222-222222222222'
+        )
+
+        $warning | Should -Be 'Current permissions do not allow the required Intune API calls. Reconnect or wait for propagation, then verify Intune RBAC/admin consent if this persists.'
+        $warning | Should -Not -Match '11111111-1111-1111-1111-111111111111'
+        $warning | Should -Not -Match '22222222-2222-2222-2222-222222222222'
     }
 }
 
@@ -1501,6 +1524,138 @@ Describe 'Invoke-InTUIGraphRequest URI Construction' {
         $script:CapturedContentType | Should -Be 'application/json'
         $script:CapturedBody | Should -BeLike '*displayName*'
     }
+
+    It 'Should collect all pages when -All is specified' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $script:PageCallCount = 0
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $script:PageCallCount++
+            if ($script:PageCallCount -eq 1) {
+                return @{
+                    value            = @(@{ id = '1' })
+                    '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=next'
+                }
+            }
+
+            return @{ value = @(@{ id = '2' }) }
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/users' -All
+
+        $result | Should -HaveCount 2
+        $result[0].id | Should -Be '1'
+        $result[1].id | Should -Be '2'
+    }
+
+    It 'Should stop pagination after MaxPages' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            return @{
+                value            = @(@{ id = '1' })
+                '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/users?$skiptoken=loop'
+            }
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/users' -All -MaxPages 2
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Match 'pagination exceeded max page limit'
+    }
+
+    It 'Should preserve Graph JSON error details' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new('Bad Request')
+            $errorRecord = [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'BadRequest',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+            $errorRecord.ErrorDetails = [System.Management.Automation.ErrorDetails]::new(
+                '{"error":{"code":"RoleAssignmentRequestPolicyValidationFailed","message":"Minimum activation duration has not elapsed."}}'
+            )
+            throw $errorRecord
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/roleManagement/directory/roleAssignmentScheduleRequests' -Method POST -Body @{ action = 'selfDeactivate' }
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Be 'RoleAssignmentRequestPolicyValidationFailed: Minimum activation duration has not elapsed.'
+    }
+
+    It 'Should summarize nested Intune service errors' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $activityId = 'ceb8b8c4-6548-429f-8605-1bf1d1807730'
+        $innerMessage = @{
+            ErrorCode = 'Forbidden'
+            Message   = "An error has occurred - Activity ID: $activityId - Url: https://proxy.msua08.manage.microsoft.com/deviceManagement/managedDevices"
+        } | ConvertTo-Json -Compress
+        $outerMessage = @{ error = @{ code = 'UnknownError'; message = $innerMessage } } | ConvertTo-Json -Compress
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new("GET https://graph.microsoft.com/beta/deviceManagement/managedDevices`nHTTP/2.0 401 Unauthorized`n$outerMessage")
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'UnknownError',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices' -Beta
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Be "Forbidden: Intune service rejected the request. Activity ID: $activityId"
+    }
+
+    It 'Should summarize malformed Intune service error payloads' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $activityId = 'c50e720d-d9b7-48f2-89fd-f86659c3145d'
+        $payload = '{"error":{"code":"UnknownError","message":"{\"ErrorCode\":\"Forbidden\",\"Message\":\"{\r\n  \"_version\": 3,\r\n  \"Message\": \"An error has occurred - Activity ID: c50e720d-d9b7-48f2-89fd-f86659c3145d - Url: https://proxy.msua08.manage.microsoft.com/DeviceFE/StatelessDeviceFEService/deviceManagement/managedDevices?api-version=5026-04-26&$select=id&$count=true&$top=1\",\r\n  \"HttpHeaders\": \"{\\\"WWW-Authenticate\\\":\\\"Bearer\\\"}\"\r\n}\",\"Target\":null,\"Details\":null,\"InnerError\":null,\"InstanceAnnotations\":}","innerError":{"request-id":"226fc4d7-fa7a-40d1-b704-91a05339d000"}}}'
+
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new("GET https://graph.microsoft.com/beta/deviceManagement/managedDevices`nHTTP/2.0 401 Unauthorized`n$payload")
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'UnknownError',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices' -Beta
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError.Message | Should -Be "Forbidden: Intune service rejected the request. Activity ID: $activityId"
+    }
+
+    It 'Should suppress UI error output when requested' {
+        $script:GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
+        $script:SuppressedGraphErrorText = $null
+        Mock Write-InTUIText -MockWith {
+            param($Text)
+            $script:SuppressedGraphErrorText = $Text
+        }
+        Mock Invoke-MgGraphRequest -MockWith {
+            $exception = [System.Exception]::new('401 Unauthorized')
+            throw [System.Management.Automation.ErrorRecord]::new(
+                $exception,
+                'UnknownError',
+                [System.Management.Automation.ErrorCategory]::InvalidOperation,
+                $null
+            )
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices' -Beta -SuppressErrorOutput
+
+        $result | Should -BeNullOrEmpty
+        $script:LastGraphError | Should -Not -BeNullOrEmpty
+        $script:SuppressedGraphErrorText | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Connect-InTUIGraph Parameter Validation' {
@@ -1608,6 +1763,16 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         $script:Connected | Should -BeTrue
     }
 
+    It 'Should label app-only connections as service principals' {
+        Mock Connect-MgGraph { return $null }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = $null; AuthType = 'AppOnly'; AppName = 'InTUI Graph App' } }
+
+        Connect-InTUIGraph -TenantId 'test' -ClientId 'client-id' -ClientSecret 'secret'
+
+        $script:ConnectionType | Should -Be 'Service Principal'
+        $script:Account | Should -Be 'InTUI Graph App'
+    }
+
     It 'Should return false when Get-MgContext returns null' {
         $script:Connected = $false
         Mock Connect-MgGraph { }
@@ -1627,7 +1792,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
 
     It 'Should pass NoWelcome parameter to Connect-MgGraph' {
         Mock Connect-MgGraph {
-            param($Scopes, $NoWelcome, $Environment, $TenantId)
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
             $script:CapturedNoWelcome = $NoWelcome
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
@@ -1636,15 +1801,120 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         $script:CapturedNoWelcome | Should -BeTrue
     }
 
+    It 'Should use process-scoped delegated auth for interactive connections' {
+        Mock Connect-MgGraph {
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
+            $script:CapturedContextScope = $ContextScope
+        }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
+
+        Connect-InTUIGraph -Environment 'Global'
+
+        $script:CapturedContextScope | Should -Be 'Process'
+    }
+
+    It 'Should use process-scoped delegated auth for device code connections' {
+        Mock Connect-MgGraph {
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope, $UseDeviceCode)
+            $script:CapturedContextScope = $ContextScope
+            $script:CapturedUseDeviceCode = $UseDeviceCode
+        }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
+
+        Connect-InTUIGraph -Environment 'Global' -UseDeviceCode
+
+        $script:CapturedContextScope | Should -Be 'Process'
+        $script:CapturedUseDeviceCode | Should -BeTrue
+    }
+
     It 'Should pass MgEnvironment name to Connect-MgGraph' {
         Mock Connect-MgGraph {
-            param($Scopes, $NoWelcome, $Environment, $TenantId)
+            param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
             $script:CapturedMgEnv = $Environment
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
 
         Connect-InTUIGraph -Environment 'USGov'
         $script:CapturedMgEnv | Should -Be 'USGov'
+    }
+}
+
+Describe 'Show-InTUIGraphScopes' {
+    BeforeEach {
+        $script:Connected = $true
+        $script:ScopePanel = $null
+        $script:ScopeWarning = $null
+
+        Mock Show-InTUIPanel -MockWith {
+            param($Title, $Content, $BorderColor)
+            $script:ScopePanel = @{
+                Title       = $Title
+                Content     = $Content
+                BorderColor = $BorderColor
+            }
+        }
+        Mock Show-InTUIWarning -MockWith {
+            param($Message)
+            $script:ScopeWarning = $Message
+        }
+        Mock Read-InTUIKey -MockWith { }
+    }
+
+    It 'Should display sorted current Graph scopes from the active context' {
+        Mock Get-MgContext -MockWith {
+            return [pscustomobject]@{
+                TenantId = 'tenant-id'
+                Account  = 'user@example.com'
+                AuthType = 'Delegated'
+                Scopes   = @('User.Read.All', 'Device.Read.All', 'User.Read.All')
+            }
+        }
+
+        Show-InTUIGraphScopes
+
+        $script:ScopePanel.Title | Should -Be '[blue]Current Graph Scopes[/]'
+        $script:ScopePanel.Content | Should -Match 'Tenant:\[/\] tenant-id'
+        $script:ScopePanel.Content | Should -Match 'Account:\[/\] user@example.com'
+        $script:ScopePanel.Content | Should -Match 'Auth:\[/\] User'
+        $script:ScopePanel.Content | Should -Match '- Device.Read.All'
+        $script:ScopePanel.Content | Should -Match '- User.Read.All'
+        ([regex]::Matches($script:ScopePanel.Content, 'User\.Read\.All')).Count | Should -Be 1
+    }
+
+    It 'Should warn when not connected' {
+        $script:Connected = $false
+
+        Show-InTUIGraphScopes
+
+        $script:ScopeWarning | Should -Be 'Not connected to Microsoft Graph.'
+        $script:ScopePanel | Should -BeNullOrEmpty
+    }
+
+    It 'Should warn when the active context has no scopes' {
+        Mock Get-MgContext -MockWith {
+            return [pscustomobject]@{
+                TenantId = 'tenant-id'
+                Account  = 'user@example.com'
+                AuthType = 'Delegated'
+                Scopes   = @()
+            }
+        }
+
+        Show-InTUIGraphScopes
+
+        $script:ScopeWarning | Should -Be 'The current Microsoft Graph context does not report any scopes.'
+        $script:ScopePanel | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Start-InTUI Session Menu' {
+    It 'Should expose the current Graph scopes action under Session' {
+        $projectRoot = Split-Path -Parent $PSScriptRoot
+        $startSource = Get-Content -Path (Join-Path $projectRoot 'Public/Start-InTUI.ps1') -Raw
+
+        $startSource | Should -Match "Title = 'Session'"
+        $startSource | Should -Match "'Current Graph Scopes'"
+        $startSource | Should -Match 'Show-InTUIGraphScopes'
     }
 }
 

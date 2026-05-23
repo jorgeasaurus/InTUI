@@ -23,6 +23,22 @@ function New-InTUIDashboardOverviewContent {
     ) -join "`n"
 }
 
+function Get-InTUIDashboardIntuneWarningMessage {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string[]]$Messages = @()
+    )
+
+    $intuneMessages = @($Messages | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)
+    if ($intuneMessages.Count -eq 0) {
+        return $null
+    }
+
+    $warning = 'Current permissions do not allow the required Intune API calls. Reconnect or wait for propagation, then verify Intune RBAC/admin consent if this persists.'
+    return $warning
+}
+
 function Show-InTUIDashboard {
     <#
     .SYNOPSIS
@@ -35,14 +51,26 @@ function Show-InTUIDashboard {
 
     $dashData = Show-InTUILoading -Title "[blue]Loading dashboard data...[/]" -ClearOnComplete -ScriptBlock {
         $countHeaders = @{ ConsistencyLevel = 'eventual' }
-        $devices = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices?$top=1&$select=id&$count=true' -Beta -Headers $countHeaders
+        $intuneErrors = [System.Collections.Generic.List[string]]::new()
+
+        $devices = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices?$top=1&$select=id&$count=true' -Beta -Headers $countHeaders -NoCache -SuppressErrorOutput
+        if ($null -eq $devices -and $script:LastGraphError.Message) {
+            $intuneErrors.Add([string]$script:LastGraphError.Message)
+        }
+
         $users = Invoke-InTUIGraphRequest -Uri '/users?$top=1&$select=id&$count=true' -Headers $countHeaders
         $groups = Invoke-InTUIGraphRequest -Uri '/groups?$top=1&$select=id&$count=true' -Headers $countHeaders
 
         # mobileApps doesn't support $count properly, so fetch all IDs to count
-        $apps = Invoke-InTUIGraphRequest -Uri '/deviceAppManagement/mobileApps?$select=id' -Beta -All
+        $apps = Invoke-InTUIGraphRequest -Uri '/deviceAppManagement/mobileApps?$select=id' -Beta -All -NoCache -SuppressErrorOutput
+        if ($null -eq $apps -and $script:LastGraphError.Message) {
+            $intuneErrors.Add([string]$script:LastGraphError.Message)
+        }
 
-        $compliance = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -Beta
+        $compliance = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -Beta -NoCache -SuppressErrorOutput
+        if ($null -eq $compliance -and $script:LastGraphError.Message) {
+            $intuneErrors.Add([string]$script:LastGraphError.Message)
+        }
 
         @{
             DeviceCount       = $devices.'@odata.count' ?? @($devices.value).Count
@@ -53,6 +81,7 @@ function Show-InTUIDashboard {
             NoncompliantCount = $compliance.nonCompliantDeviceCount ?? 0
             InGracePeriod     = $compliance.inGracePeriodCount ?? 0
             ErrorCount        = $compliance.errorCount ?? 0
+            IntuneErrors      = @($intuneErrors | Select-Object -Unique)
         }
     }
 
@@ -73,6 +102,11 @@ function Show-InTUIDashboard {
     $totalDevices = [int]$dashData.CompliantCount + [int]$dashData.NoncompliantCount + [int]$dashData.InGracePeriod + [int]$dashData.ErrorCount
     $compliancePercent = if ($totalDevices -gt 0) { [Math]::Round(([int]$dashData.CompliantCount / $totalDevices) * 100, 1) } else { 0 }
     $complianceBar = Get-InTUIProgressBar -Percentage $compliancePercent -Width 25
+
+    $intuneWarning = Get-InTUIDashboardIntuneWarningMessage -Messages @($dashData.IntuneErrors)
+    if ($intuneWarning) {
+        Show-InTUIWarning $intuneWarning
+    }
 
     $overviewContent = New-InTUIDashboardOverviewContent -DashboardData $dashData -CompliancePercent $compliancePercent -ComplianceBar $complianceBar
     Show-InTUIPanel -Title "[blue]Overview[/]" -Content $overviewContent -BorderColor Blue

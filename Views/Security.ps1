@@ -18,6 +18,8 @@
             'Endpoint Protection Policies',
             'Microsoft Defender Overview',
             'BitLocker Recovery Keys',
+            'Activate PIM Role(s)',
+            'Deactivate PIM Role(s)',
             '-------------',
             'Back to Home'
         )
@@ -38,6 +40,12 @@
             }
             'BitLocker Recovery Keys' {
                 Show-InTUIBitLockerKeys
+            }
+            'Activate PIM Role(s)' {
+                Show-InTUIPimRoleActivation
+            }
+            'Deactivate PIM Role(s)' {
+                Show-InTUIPimRoleDeactivation
             }
             'Back to Home' {
                 $exitView = $true

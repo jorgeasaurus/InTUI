@@ -42,8 +42,43 @@ function New-TUISession {
         throw "Failed to create tmux session '$name'"
     }
 
-    # Wait for initial render
-    Start-Sleep -Milliseconds $WaitMs
+    # Wait for initial render, but do not burn the whole timeout when the
+    # driver has already painted the menu. A non-empty capture alone can be
+    # half-painted on slower CI hosts, so require the pane to settle briefly.
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lastSnapshot = $null
+    $stableSince = $null
+    while ($sw.ElapsedMilliseconds -lt $WaitMs) {
+        $snapshot = (& tmux capture-pane -t $name -p) -join "`n"
+        if ([string]::IsNullOrWhiteSpace($snapshot)) {
+            $lastSnapshot = $null
+            $stableSince = $null
+            Start-Sleep -Milliseconds 50
+            continue
+        }
+
+        if ($snapshot -eq $lastSnapshot) {
+            if ($null -eq $stableSince) {
+                $stableSince = $sw.ElapsedMilliseconds
+            }
+
+            if (($sw.ElapsedMilliseconds - $stableSince) -ge 150) {
+                return $name
+            }
+        }
+        else {
+            $lastSnapshot = $snapshot
+            $stableSince = $null
+        }
+
+        $paneStatus = & tmux display-message -p -t $name '#{pane_dead}' 2>$null
+        if ($paneStatus -eq '1') {
+            return $name
+        }
+
+        Start-Sleep -Milliseconds 50
+    }
+
     return $name
 }
 

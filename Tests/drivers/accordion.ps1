@@ -18,7 +18,7 @@ $script:HasArrowKeySupport = Test-InTUIArrowKeySupport
 $sections = @(
     @{ Title = 'Endpoint Management'; Items = @('Devices', 'Apps', 'Users', 'Groups') }
     @{ Title = 'Policy & Compliance'; Items = @('Config Profiles', 'Compliance', 'Conditional Access') }
-    @{ Title = 'Tools'; Items = @('Search', 'Bookmarks', 'Settings') }
+    @{ Title = 'Tools'; Items = @('Search', 'Settings') }
     @{ Title = 'Quick Action'; Items = @(); IsDirect = $true }
 )
 
