@@ -1,158 +1,34 @@
-function Initialize-InTUIBrowserAuthHelper {
+function New-InTUIBrowserAuthCodeVerifier {
     [CmdletBinding()]
     param()
 
-    if ($script:InTUIBrowserAuthHelperReady -and $script:InTUIBrowserAuthHelperType) {
-        return $true
-    }
-
-    Initialize-InTUIBrowserAuthAssemblies | Out-Null
-
-    $referencedAssemblies = @($script:InTUIBrowserAuthAssemblyPaths) + @(
-        'netstandard',
-        'System.Linq',
-        'System.Threading.Tasks',
-        'System.Collections'
-    )
-
-    $codeTemplate = @"
-using System;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.Identity.Client;
-
-public class __TYPE_NAME__
-{
-    public static string GetAccessToken(string clientId, string[] scopes, string tenantId, string authorityHost, string successHtml, string errorHtml)
-    {
-        return GetAccessTokenWithClaims(clientId, scopes, null, tenantId, authorityHost, successHtml, errorHtml);
-    }
-
-    public static string GetAccessTokenWithClaims(string clientId, string[] scopes, string claims, string tenantId, string authorityHost, string successHtml, string errorHtml)
-    {
-        try
-        {
-            var task = Task.Run(async () => await GetAccessTokenAsync(clientId, scopes, claims, tenantId, authorityHost, successHtml, errorHtml));
-            if (task.Wait(TimeSpan.FromSeconds(180)))
-            {
-                return task.Result;
-            }
-            throw new TimeoutException("Authentication timed out");
-        }
-        catch (AggregateException ae)
-        {
-            if (ae.InnerException != null) throw ae.InnerException;
-            throw;
-        }
-    }
-
-    private static async Task<string> GetAccessTokenAsync(string clientId, string[] scopes, string claims, string tenantId, string authorityHost, string successHtml, string errorHtml)
-    {
-        var builder = PublicClientApplicationBuilder.Create(clientId)
-            .WithRedirectUri("http://localhost");
-
-        if (!string.IsNullOrEmpty(tenantId))
-        {
-            var host = string.IsNullOrEmpty(authorityHost) ? "https://login.microsoftonline.com" : authorityHost.TrimEnd('/');
-            builder = builder.WithAuthority(host + "/" + tenantId);
-        }
-
-        IPublicClientApplication publicClientApp = builder.Build();
-
-        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(180)))
-        {
-            var webViewOptions = new SystemWebViewOptions
-            {
-                HtmlMessageSuccess = successHtml,
-                HtmlMessageError = errorHtml
-            };
-
-            var tokenBuilder = publicClientApp.AcquireTokenInteractive(scopes)
-                .WithPrompt(Prompt.SelectAccount)
-                .WithUseEmbeddedWebView(false)
-                .WithSystemWebViewOptions(webViewOptions);
-
-            if (!string.IsNullOrEmpty(claims))
-            {
-                tokenBuilder = tokenBuilder.WithClaims(claims);
-            }
-
-            var result = await tokenBuilder.ExecuteAsync(cts.Token).ConfigureAwait(false);
-            return result.AccessToken;
-        }
-    }
-}
-"@
-
-    $hashBytes = [System.Security.Cryptography.SHA256]::Create().ComputeHash([System.Text.Encoding]::UTF8.GetBytes($codeTemplate))
-    $hash = -join ($hashBytes | ForEach-Object { $_.ToString('x2') })
-    $typeName = "InTUIBrowserAuth_$($hash.Substring(0, 16))"
-    $loadedType = Get-InTUIBrowserAuthHelperType -TypeName $typeName
-    if ($loadedType) {
-        $script:InTUIBrowserAuthHelperType = $loadedType
-        $script:InTUIBrowserAuthHelperReady = $true
-        return $true
-    }
-
-    $code = $codeTemplate.Replace('__TYPE_NAME__', $typeName)
-    $compiledTypes = Add-Type -ReferencedAssemblies $referencedAssemblies -TypeDefinition $code -Language CSharp -ErrorAction Stop -IgnoreWarnings -PassThru 3>$null
-    $script:InTUIBrowserAuthHelperType = @($compiledTypes | Where-Object { $_.Name -eq $typeName } | Select-Object -First 1)
-    if (-not $script:InTUIBrowserAuthHelperType) {
-        throw "Failed to compile browser auth helper type '$typeName'."
-    }
-
-    $script:InTUIBrowserAuthHelperReady = $true
-    return $true
+    $bytes = [byte[]]::new(32)
+    [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+    return [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 
-function Get-InTUIBrowserAuthHelperType {
+function New-InTUIBrowserAuthCodeChallenge {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$TypeName
+        [string]$Verifier
     )
 
-    foreach ($assembly in [System.AppDomain]::CurrentDomain.GetAssemblies()) {
-        try {
-            $type = $assembly.GetType($TypeName, $false)
-            if ($type) {
-                return $type
-            }
-        }
-        catch {
-            continue
-        }
-    }
-
-    return $null
+    $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($Verifier))
+    return [Convert]::ToBase64String($hash).TrimEnd('=').Replace('+', '-').Replace('/', '_')
 }
 
-function Invoke-InTUIBrowserAuthHelper {
+function Get-InTUIBrowserAuthFreePort {
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [string]$MethodName,
+    param()
 
-        [Parameter(Mandatory)]
-        [object[]]$Arguments
-    )
-
-    Initialize-InTUIBrowserAuthHelper | Out-Null
-
-    $method = $script:InTUIBrowserAuthHelperType.GetMethod($MethodName)
-    if (-not $method) {
-        throw "Browser auth helper method '$MethodName' was not found."
-    }
-
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
     try {
-        return $method.Invoke($null, $Arguments)
+        return $listener.LocalEndpoint.Port
     }
-    catch [System.Reflection.TargetInvocationException] {
-        if ($_.Exception.InnerException) {
-            throw $_.Exception.InnerException
-        }
-
-        throw
+    finally {
+        $listener.Stop()
     }
 }
 
@@ -171,9 +47,10 @@ function ConvertTo-InTUIBrowserAuthScope {
         $scopeBase = ($EnvironmentConfig.GraphBaseUrl -replace '/v1\.0$', '' -replace '/beta$', '')
     }
 
+    $passthroughScopes = @('openid', 'profile', 'offline_access', 'email')
     return @($Scopes | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object {
         $scope = [string]$_
-        if ($scope -match '^https://') {
+        if ($scope -match '^https://' -or $scope -in $passthroughScopes) {
             $scope
         }
         else {
@@ -249,6 +126,107 @@ function Resolve-InTUIBrowserAuthHtml {
     return Get-InTUIBrowserAuthHtml -Type $Type -Purpose $purpose
 }
 
+function Invoke-InTUIBrowserAuthTokenRequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable]$EnvironmentConfig,
+
+        [Parameter()]
+        [string]$TenantId,
+
+        [Parameter(Mandatory)]
+        [hashtable]$Body
+    )
+
+    $authorityHost = if ([string]::IsNullOrWhiteSpace([string]$EnvironmentConfig.AuthorityHost)) {
+        'https://login.microsoftonline.com'
+    }
+    else {
+        [string]$EnvironmentConfig.AuthorityHost
+    }
+    $tenantSegment = if ([string]::IsNullOrWhiteSpace($TenantId)) { 'common' } else { $TenantId }
+    $tokenUri = "$($authorityHost.TrimEnd('/'))/$tenantSegment/oauth2/v2.0/token"
+
+    Invoke-RestMethod -Method POST -Uri $tokenUri -Body $Body -ContentType 'application/x-www-form-urlencoded' -ErrorAction Stop
+}
+
+function Send-InTUIBrowserAuthResponse {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Net.HttpListenerContext]$Context,
+
+        [Parameter(Mandatory)]
+        [string]$Html
+    )
+
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Html)
+    $Context.Response.ContentType = 'text/html; charset=utf-8'
+    $Context.Response.ContentLength64 = $bytes.Length
+    $Context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+    $Context.Response.Close()
+}
+
+function Start-InTUIBrowserAuthRequest {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$Uri
+    )
+
+    Start-Process $Uri | Out-Null
+}
+
+function New-InTUIBrowserAuthAuthorizeUri {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [string]$AuthorityHost,
+
+        [Parameter(Mandatory)]
+        [string]$TenantSegment,
+
+        [Parameter(Mandatory)]
+        [string]$ClientId,
+
+        [Parameter(Mandatory)]
+        [string]$RedirectUri,
+
+        [Parameter(Mandatory)]
+        [string[]]$Scopes,
+
+        [Parameter(Mandatory)]
+        [string]$State,
+
+        [Parameter(Mandatory)]
+        [string]$CodeChallenge,
+
+        [Parameter()]
+        [string]$Claims
+    )
+
+    $authParams = [ordered]@{
+        client_id             = $ClientId
+        response_type         = 'code'
+        redirect_uri          = $RedirectUri
+        response_mode         = 'query'
+        scope                 = ($Scopes -join ' ')
+        state                 = $State
+        code_challenge        = $CodeChallenge
+        code_challenge_method = 'S256'
+        prompt                = 'select_account'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Claims)) {
+        $authParams['claims'] = $Claims
+    }
+
+    $query = ($authParams.GetEnumerator() | ForEach-Object {
+        "$($_.Key)=$([uri]::EscapeDataString([string]$_.Value))"
+    }) -join '&'
+    return "$($AuthorityHost.TrimEnd('/'))/$TenantSegment/oauth2/v2.0/authorize?$query"
+}
+
 function Get-InTUIBrowserAccessToken {
     [CmdletBinding()]
     param(
@@ -271,8 +249,6 @@ function Get-InTUIBrowserAccessToken {
         [object]$Options
     )
 
-    Initialize-InTUIBrowserAuthHelper | Out-Null
-
     $resolvedClientId = if (-not [string]::IsNullOrWhiteSpace($ClientId)) {
         $ClientId
     }
@@ -281,30 +257,84 @@ function Get-InTUIBrowserAccessToken {
     }
 
     $resolvedScopes = ConvertTo-InTUIBrowserAuthScope -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig
-    $resolvedSuccessHtml = Resolve-InTUIBrowserAuthHtml -Type Success -Options $Options
-    $resolvedErrorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -Options $Options
-    $authorityHost = $EnvironmentConfig.AuthorityHost
-
-    if ([string]::IsNullOrWhiteSpace($Claims)) {
-        return Invoke-InTUIBrowserAuthHelper -MethodName 'GetAccessToken' -Arguments ([object[]]@(
-            $resolvedClientId,
-            [string[]]$resolvedScopes,
-            $TenantId,
-            $authorityHost,
-            $resolvedSuccessHtml,
-            $resolvedErrorHtml
-        ))
+    $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -Options $Options
+    $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -Options $Options
+    $authorityHost = if ([string]::IsNullOrWhiteSpace([string]$EnvironmentConfig.AuthorityHost)) {
+        'https://login.microsoftonline.com'
     }
+    else {
+        [string]$EnvironmentConfig.AuthorityHost
+    }
+    $tenantSegment = if ([string]::IsNullOrWhiteSpace($TenantId)) { 'common' } else { $TenantId }
+    $redirectPort = Get-InTUIBrowserAuthFreePort
+    $redirectUri = "http://localhost:$redirectPort/"
+    $verifier = New-InTUIBrowserAuthCodeVerifier
+    $challenge = New-InTUIBrowserAuthCodeChallenge -Verifier $verifier
+    $state = [guid]::NewGuid().ToString('N')
 
-    return Invoke-InTUIBrowserAuthHelper -MethodName 'GetAccessTokenWithClaims' -Arguments ([object[]]@(
-        $resolvedClientId,
-        [string[]]$resolvedScopes,
-        $Claims,
-        $TenantId,
-        $authorityHost,
-        $resolvedSuccessHtml,
-        $resolvedErrorHtml
-    ))
+    $authUri = New-InTUIBrowserAuthAuthorizeUri `
+        -AuthorityHost $authorityHost `
+        -TenantSegment $tenantSegment `
+        -ClientId $resolvedClientId `
+        -RedirectUri $redirectUri `
+        -Scopes $resolvedScopes `
+        -State $state `
+        -CodeChallenge $challenge `
+        -Claims $Claims
+
+    $listener = [System.Net.HttpListener]::new()
+    $listener.Prefixes.Add($redirectUri)
+    $listener.Start()
+
+    try {
+        Start-InTUIBrowserAuthRequest -Uri $authUri
+
+        $contextTask = $listener.GetContextAsync()
+        if (-not $contextTask.Wait([timespan]::FromMinutes(5))) {
+            throw 'Authentication timed out after 5 minutes.'
+        }
+
+        $context = $contextTask.Result
+        $code = $context.Request.QueryString['code']
+        $error = $context.Request.QueryString['error']
+        $errorDescription = $context.Request.QueryString['error_description']
+        $returnedState = $context.Request.QueryString['state']
+
+        if ([string]::IsNullOrWhiteSpace($code)) {
+            Send-InTUIBrowserAuthResponse -Context $context -Html $errorHtml
+        }
+        else {
+            Send-InTUIBrowserAuthResponse -Context $context -Html $successHtml
+        }
+
+        if ($returnedState -ne $state) {
+            throw 'OAuth state mismatch. Authentication was cancelled for safety.'
+        }
+        if ([string]::IsNullOrWhiteSpace($code)) {
+            throw "Authorization failed: $error - $errorDescription"
+        }
+
+        $body = @{
+            client_id     = $resolvedClientId
+            grant_type    = 'authorization_code'
+            code          = $code
+            redirect_uri  = $redirectUri
+            code_verifier = $verifier
+            scope         = ($resolvedScopes -join ' ')
+        }
+        $tokens = Invoke-InTUIBrowserAuthTokenRequest -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -Body $body
+        if ([string]::IsNullOrWhiteSpace([string]$tokens.access_token)) {
+            throw 'Browser authentication did not return an access token.'
+        }
+
+        return [string]$tokens.access_token
+    }
+    finally {
+        if ($listener.IsListening) {
+            $listener.Stop()
+        }
+        $listener.Close()
+    }
 }
 
 function Connect-InTUIBrowserGraph {

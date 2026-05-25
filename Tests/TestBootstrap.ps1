@@ -75,7 +75,6 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/AnsiGradient.ps1"
     . "$ProjectRoot/Private/AnsiWidth.ps1"
     . "$ProjectRoot/Private/AnsiCapability.ps1"
-    . "$ProjectRoot/Private/BrowserAuthAssemblies.ps1"
     . "$ProjectRoot/Private/BrowserAuthPages.ps1"
     . "$ProjectRoot/Private/BrowserAuth.ps1"
     . "$ProjectRoot/Private/RenderPanel.ps1"

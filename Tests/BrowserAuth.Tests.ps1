@@ -22,7 +22,7 @@ Describe 'Browser Auth Helpers' {
         $cmd.Parameters.ContainsKey('UseBrowserAuth') | Should -BeTrue
     }
 
-    It 'Should route browser auth through the custom MSAL helper' {
+    It 'Should route browser auth through the custom browser auth helper' {
         Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called directly for browser auth' }
         Mock Connect-InTUIBrowserGraph {
             param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $Options)
@@ -96,6 +96,22 @@ Describe 'Browser Auth Helpers' {
         $scopes | Should -Contain 'https://graph.microsoft.com/Group.Read.All'
     }
 
+    It 'Should pass OIDC reserved scopes through without Graph resource prefixing' {
+        $scopes = ConvertTo-InTUIBrowserAuthScope -Scopes @('openid', 'profile', 'offline_access', 'email', 'User.Read') -EnvironmentConfig $script:CloudEnvironments['Global']
+
+        $scopes | Should -Contain 'openid'
+        $scopes | Should -Contain 'profile'
+        $scopes | Should -Contain 'offline_access'
+        $scopes | Should -Contain 'email'
+        $scopes | Should -Contain 'https://graph.microsoft.com/User.Read'
+    }
+
+    It 'Should create a deterministic PKCE code challenge' {
+        $challenge = New-InTUIBrowserAuthCodeChallenge -Verifier 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+
+        $challenge | Should -Be 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
+    }
+
     It 'Should render branded browser auth completion pages' {
         $successHtml = Get-InTUIBrowserAuthHtml -Type Success
         $errorHtml = Get-InTUIBrowserAuthHtml -Type Error
@@ -149,52 +165,6 @@ Describe 'Browser Auth Helpers' {
             Should -Throw "*invalid purpose 'TypoPurpose'*"
     }
 
-    It 'Should compile and load the embedded browser auth helper' {
-        $originalReady = $script:InTUIBrowserAuthHelperReady
-        $originalType = $script:InTUIBrowserAuthHelperType
-
-        $script:InTUIBrowserAuthHelperReady = $false
-        $script:InTUIBrowserAuthHelperType = $null
-
-        try {
-            { Initialize-InTUIBrowserAuthHelper } | Should -Not -Throw
-
-            $script:InTUIBrowserAuthHelperReady | Should -BeTrue
-            $script:InTUIBrowserAuthHelperType | Should -Not -BeNullOrEmpty
-            $script:InTUIBrowserAuthHelperType.GetMethod('GetAccessToken') | Should -Not -BeNullOrEmpty
-            $script:InTUIBrowserAuthHelperType.GetMethod('GetAccessTokenWithClaims') | Should -Not -BeNullOrEmpty
-        }
-        finally {
-            $script:InTUIBrowserAuthHelperReady = $originalReady
-            $script:InTUIBrowserAuthHelperType = $originalType
-        }
-    }
-
-    It 'Should prefer PowerShell Core browser auth dependencies on PowerShell Core' {
-        $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString())
-        $corePath = Join-Path $tempRoot 'Dependencies/Core/Microsoft.Identity.Client.dll'
-        $desktopPath = Join-Path $tempRoot 'Dependencies/Desktop/Microsoft.Identity.Client.dll'
-
-        try {
-            New-Item -ItemType Directory -Path (Split-Path $corePath) -Force | Out-Null
-            New-Item -ItemType Directory -Path (Split-Path $desktopPath) -Force | Out-Null
-            Set-Content -Path $corePath -Value 'core'
-            Set-Content -Path $desktopPath -Value 'desktop'
-
-            $selectedPath = Get-InTUIBrowserAuthDependencyPath -ModuleBase $tempRoot -FileName 'Microsoft.Identity.Client.dll'
-
-            if ($PSVersionTable.PSEdition -eq 'Core') {
-                $selectedPath | Should -Be $corePath
-            }
-            else {
-                $selectedPath | Should -Be $desktopPath
-            }
-        }
-        finally {
-            Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-
     It 'Should connect Graph with the acquired browser access token' {
         Mock Get-InTUIBrowserAccessToken { return 'token-value' }
         Mock Disconnect-MgGraph { }
@@ -224,26 +194,20 @@ Describe 'Browser Auth Helpers' {
         Should -Invoke Connect-MgGraph -Times 0 -Exactly
     }
 
-    It 'Should use a process-wide assembly resolver sentinel across module reloads' {
-        $state = Get-InTUIBrowserAuthAssemblyResolverState
-        $originalMap = $state.AssemblyMap
-        $originalRegistered = $state.Registered
-        $originalScriptRegistered = $script:InTUIBrowserAuthAssemblyResolverRegistered
+    It 'Should add claims challenges to the authorization request' {
+        $claims = '{"access_token":{"xms_cc":{"values":["cp1"]}}}'
+        $uri = New-InTUIBrowserAuthAuthorizeUri `
+            -AuthorityHost 'https://login.microsoftonline.com' `
+            -TenantSegment 'contoso.onmicrosoft.com' `
+            -ClientId 'client-id' `
+            -RedirectUri 'http://localhost:12345/' `
+            -Scopes @('https://graph.microsoft.com/User.Read') `
+            -State 'state' `
+            -CodeChallenge 'challenge' `
+            -Claims $claims
+        $query = ([uri]$uri).Query.TrimStart('?')
 
-        $state.AssemblyMap = @{}
-        $state.Registered = $true
-        $script:InTUIBrowserAuthAssemblyResolverRegistered = $false
-
-        try {
-            Register-InTUIBrowserAuthAssemblyResolver -AssemblyPaths @([System.Management.Automation.PSObject].Assembly.Location)
-
-            $state.Registered | Should -BeTrue
-            $script:InTUIBrowserAuthAssemblyResolverRegistered | Should -BeTrue
-        }
-        finally {
-            $state.AssemblyMap = $originalMap
-            $state.Registered = $originalRegistered
-            $script:InTUIBrowserAuthAssemblyResolverRegistered = $originalScriptRegistered
-        }
+        $query | Should -Match 'claims='
+        [uri]::UnescapeDataString(($query -split 'claims=')[1]) | Should -Be $claims
     }
 }
