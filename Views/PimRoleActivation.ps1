@@ -220,8 +220,14 @@ function Show-InTUIPimRoleDeactivation {
         }
     }
 
+    if ($deactivationPlan.AllowedRoles.Count -eq 0) {
+        Show-InTUIPimActivationResults -Title 'PIM Deactivation Results' -Results $deactivationPlan.BlockedResults
+        Read-InTUIKey
+        return
+    }
+
     $reason = Read-InTUIPimOptionalReasonInput
-    if (-not (Confirm-InTUIPimDeactivation -Roles $selectedRoles -Reason $reason)) {
+    if (-not (Confirm-InTUIPimDeactivation -Roles $deactivationPlan.AllowedRoles -Reason $reason)) {
         return
     }
 
@@ -451,7 +457,7 @@ function Complete-InTUIPimRoleChangeReauth {
     }
 
     $reauthScopes = Get-InTUIPimPostRoleChangeRefreshScopes
-    $reauthMode = Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$script:UseBrowserAuth -DefaultMode BrowserAuth
+    $reauthMode = Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$script:UseBrowserAuth
 
     $refreshed = Show-InTUILoading -Title $config.LoadingTitle -ScriptBlock {
         Reconnect-InTUIGraph `

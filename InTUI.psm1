@@ -4,7 +4,12 @@
 # InTUI - Intune Terminal User Interface
 # A custom ANSI-based TUI for Microsoft Intune management
 
-$script:InTUIVersion = '1.0.3'
+$script:InTUIVersion = try {
+    (Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'InTUI.psd1')).ModuleVersion.ToString()
+}
+catch {
+    '0.0.0'
+}
 $script:PageSize = 50
 $script:Connected = $false
 $script:CloudEnvironment = 'Global'

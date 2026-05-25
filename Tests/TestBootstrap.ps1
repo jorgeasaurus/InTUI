@@ -2,7 +2,8 @@ $InTUITestBootstrap = {
     $ProjectRoot = Split-Path -Parent $PSScriptRoot
     Set-Variable -Name ProjectRoot -Value $ProjectRoot -Scope Script
 
-    $script:InTUIVersion = '1.0.3'
+    $manifest = Import-PowerShellDataFile -Path (Join-Path $ProjectRoot 'InTUI.psd1')
+    $script:InTUIVersion = $manifest.ModuleVersion.ToString()
     $script:PageSize = 50
     $script:Connected = $false
     $script:CloudEnvironment = 'Global'

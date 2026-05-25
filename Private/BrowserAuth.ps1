@@ -250,39 +250,43 @@ function Get-InTUIBrowserAccessToken {
         }
 
         $context = $contextTask.Result
-        $code = $context.Request.QueryString['code']
-        $authError = $context.Request.QueryString['error']
-        $errorDescription = $context.Request.QueryString['error_description']
-        $returnedState = $context.Request.QueryString['state']
+        $responseSent = $false
+        try {
+            $code = $context.Request.QueryString['code']
+            $authError = $context.Request.QueryString['error']
+            $errorDescription = $context.Request.QueryString['error_description']
+            $returnedState = $context.Request.QueryString['state']
 
-        if ([string]::IsNullOrWhiteSpace($code)) {
-            Send-InTUIBrowserAuthResponse -Context $context -Html $errorHtml
-        }
-        else {
+            if ($returnedState -ne $state) {
+                throw 'OAuth state mismatch. Authentication was cancelled for safety.'
+            }
+            if ([string]::IsNullOrWhiteSpace($code)) {
+                throw "Authorization failed: $authError - $errorDescription"
+            }
+
+            $body = @{
+                client_id     = $resolvedClientId
+                grant_type    = 'authorization_code'
+                code          = $code
+                redirect_uri  = $redirectUri
+                code_verifier = $verifier
+                scope         = ($resolvedScopes -join ' ')
+            }
+            $tokens = Invoke-InTUIBrowserAuthTokenRequest -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -Body $body
+            if ([string]::IsNullOrWhiteSpace([string]$tokens.access_token)) {
+                throw 'Browser authentication did not return an access token.'
+            }
+
             Send-InTUIBrowserAuthResponse -Context $context -Html $successHtml
+            $responseSent = $true
+            return [string]$tokens.access_token
         }
-
-        if ($returnedState -ne $state) {
-            throw 'OAuth state mismatch. Authentication was cancelled for safety.'
+        catch {
+            if (-not $responseSent) {
+                Send-InTUIBrowserAuthResponse -Context $context -Html $errorHtml
+            }
+            throw
         }
-        if ([string]::IsNullOrWhiteSpace($code)) {
-            throw "Authorization failed: $authError - $errorDescription"
-        }
-
-        $body = @{
-            client_id     = $resolvedClientId
-            grant_type    = 'authorization_code'
-            code          = $code
-            redirect_uri  = $redirectUri
-            code_verifier = $verifier
-            scope         = ($resolvedScopes -join ' ')
-        }
-        $tokens = Invoke-InTUIBrowserAuthTokenRequest -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -Body $body
-        if ([string]::IsNullOrWhiteSpace([string]$tokens.access_token)) {
-            throw 'Browser authentication did not return an access token.'
-        }
-
-        return [string]$tokens.access_token
     }
     finally {
         if ($listener.IsListening) {
@@ -293,6 +297,7 @@ function Get-InTUIBrowserAccessToken {
 }
 
 function Connect-InTUIBrowserGraph {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Microsoft.Graph.Authentication requires a SecureString access token for Connect-MgGraph -AccessToken.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]

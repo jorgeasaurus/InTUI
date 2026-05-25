@@ -4,6 +4,27 @@ BeforeAll {
     . "$PSScriptRoot/TestBootstrap.ps1"
     . $InTUITestBootstrap
     . "$ProjectRoot/Public/Connect-InTUI.ps1"
+
+    function Start-InTUITestBrowserAuthCallback {
+        param(
+            [Parameter(Mandatory)]
+            [string]$AuthorizeUri,
+
+            [Parameter()]
+            [string]$Code = 'auth-code'
+        )
+
+        $uri = [uri]$AuthorizeUri
+        $query = @{}
+        foreach ($pair in $uri.Query.TrimStart('?') -split '&') {
+            $parts = $pair -split '=', 2
+            $query[$parts[0]] = [System.Net.WebUtility]::UrlDecode($parts[1])
+        }
+
+        $callbackUri = "$($query['redirect_uri'])?code=$Code&state=$($query['state'])"
+        $script:BrowserAuthHttpClient = [System.Net.Http.HttpClient]::new()
+        $script:BrowserAuthResponseTask = $script:BrowserAuthHttpClient.GetStringAsync($callbackUri)
+    }
 }
 
 Describe 'Browser Auth Helpers' {
@@ -22,7 +43,7 @@ Describe 'Browser Auth Helpers' {
         $cmd.Parameters.ContainsKey('UseBrowserAuth') | Should -BeTrue
     }
 
-    It 'Should route browser auth through the custom browser auth helper' {
+    It 'Should route delegated auth through the custom browser auth helper by default' {
         Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called directly for browser auth' }
         Mock Connect-InTUIBrowserGraph {
             param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $Options)
@@ -34,7 +55,7 @@ Describe 'Browser Auth Helpers' {
         }
         Mock Get-MgContext { return @{ TenantId = 'tenant-id'; Account = 'admin@contoso.com' } }
 
-        $result = Connect-InTUIGraph -Environment 'Global' -TenantId 'tenant-id' -ClientId 'client-id' -UseBrowserAuth
+        $result = Connect-InTUIGraph -Environment 'Global' -TenantId 'tenant-id' -ClientId 'client-id'
 
         $result | Should -BeTrue
         $script:UseBrowserAuth | Should -BeTrue
@@ -64,14 +85,28 @@ Describe 'Browser Auth Helpers' {
             Should -Throw '*mutually exclusive*'
     }
 
-    It 'Should default delegated Connect-InTUI calls to browser auth' {
+    It 'Should not disconnect the current context before browser reconnect succeeds' {
+        Mock Get-MgContext { return [pscustomobject]@{ Scopes = @('User.Read.All') } }
+        Mock Disconnect-MgGraph { throw 'Reconnect-InTUIGraph should not disconnect before browser token handoff' }
+        Mock Connect-InTUIGraph { return $false }
+
+        $result = Reconnect-InTUIGraph -UseBrowserAuth
+
+        $result | Should -BeFalse
+        Should -Invoke Disconnect-MgGraph -Times 0 -Exactly
+        Should -Invoke Connect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $UseBrowserAuth -and -not $UseDeviceCode
+        }
+    }
+
+    It 'Should let lower Graph connection default delegated Connect-InTUI calls to browser auth' {
         Mock Clear-Host { }
         Mock Show-InTUILoading { & $ScriptBlock }
         Mock Show-InTUIHeader { }
         Mock Show-InTUISuccess { }
         Mock Write-InTUIText { }
         Mock Connect-InTUIGraph {
-            param($TenantId, $Environment, $UseBrowserAuth)
+            param($TenantId, $Environment, [switch]$UseBrowserAuth)
             $script:CapturedConnectTenantId = $TenantId
             $script:CapturedConnectEnvironment = $Environment
             $script:CapturedConnectUseBrowserAuth = $UseBrowserAuth
@@ -86,7 +121,7 @@ Describe 'Browser Auth Helpers' {
         $result | Should -BeTrue
         $script:CapturedConnectTenantId | Should -Be 'tenant-id'
         $script:CapturedConnectEnvironment | Should -Be 'Global'
-        $script:CapturedConnectUseBrowserAuth | Should -BeTrue
+        $script:CapturedConnectUseBrowserAuth | Should -BeFalse
     }
 
     It 'Should convert delegated scopes to the selected cloud Graph resource' {
@@ -201,5 +236,35 @@ Describe 'Browser Auth Helpers' {
 
         $query | Should -Match 'claims='
         [uri]::UnescapeDataString(($query -split 'claims=')[1]) | Should -Be $claims
+    }
+
+    It 'Should show the success page only after token exchange succeeds' {
+        Mock Start-InTUIBrowserAuthRequest {
+            param($Uri)
+            Start-InTUITestBrowserAuthCallback -AuthorizeUri $Uri
+        }
+        Mock Invoke-InTUIBrowserAuthTokenRequest { return @{ access_token = 'token-value' } }
+
+        $token = Get-InTUIBrowserAccessToken -Scopes @('User.Read') -EnvironmentConfig $script:CloudEnvironments['Global'] -TenantId 'tenant-id'
+        $html = $script:BrowserAuthResponseTask.GetAwaiter().GetResult()
+
+        $token | Should -Be 'token-value'
+        $html | Should -Match 'Authentication Successful'
+        $html | Should -Not -Match 'Authentication Failed'
+    }
+
+    It 'Should show the error page when token exchange fails after callback' {
+        Mock Start-InTUIBrowserAuthRequest {
+            param($Uri)
+            Start-InTUITestBrowserAuthCallback -AuthorizeUri $Uri
+        }
+        Mock Invoke-InTUIBrowserAuthTokenRequest { throw 'token exchange failed' }
+
+        { Get-InTUIBrowserAccessToken -Scopes @('User.Read') -EnvironmentConfig $script:CloudEnvironments['Global'] -TenantId 'tenant-id' } |
+            Should -Throw '*token exchange failed*'
+        $html = $script:BrowserAuthResponseTask.GetAwaiter().GetResult()
+
+        $html | Should -Match 'Authentication Failed'
+        $html | Should -Not -Match 'Authentication Successful'
     }
 }
