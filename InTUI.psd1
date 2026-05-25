@@ -1,6 +1,6 @@
 @{
     RootModule        = 'InTUI.psm1'
-    ModuleVersion     = '1.0.2'
+    ModuleVersion     = '1.0.3'
     GUID              = 'bec8fb22-9b4e-4ae9-900c-6d7aac7ec498'
     Author            = 'jorgeasaurus'
     CompanyName       = 'Unknown'
@@ -24,12 +24,12 @@
             LicenseUri   = 'https://github.com/jorgeasaurus/InTUI/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/jorgeasaurus/InTUI'
             ReleaseNotes = @'
-1.0.2
-- Added delegated Entra ID PIM role activation and deactivation from Security.
-- Refreshed Graph sessions after PIM activation and added a current Graph scopes view.
-- Improved Intune authorization warnings and documented delegated-user requirements.
-- Removed unused Bookmarks, Command Palette, and Script Recording surfaces.
-- Added regression coverage for PIM flows, dashboard warnings, and TUI rendering stability.
+1.0.3
+- Added InTUI-branded WAM-free browser authentication with custom completion pages.
+- Added PIM activation and deactivation confirmation pages after role-change reauthentication.
+- Improved PIM deactivation handling with a minimum-age warning for recently activated roles.
+- Added sovereign cloud-aware browser auth scope and authority handling.
+- Expanded regression coverage for browser auth, PIM role changes, and Graph reconnect behavior.
 '@
         }
     }

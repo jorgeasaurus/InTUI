@@ -4,7 +4,12 @@
 # InTUI - Intune Terminal User Interface
 # A custom ANSI-based TUI for Microsoft Intune management
 
-$script:InTUIVersion = '1.0.2'
+$script:InTUIVersion = try {
+    (Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'InTUI.psd1')).ModuleVersion.ToString()
+}
+catch {
+    '0.0.0'
+}
 $script:PageSize = 50
 $script:Connected = $false
 $script:CloudEnvironment = 'Global'
@@ -24,24 +29,32 @@ $script:CloudEnvironments = @{
     'Global' = @{
         GraphBaseUrl = 'https://graph.microsoft.com/v1.0'
         GraphBetaUrl = 'https://graph.microsoft.com/beta'
+        GraphAuthScopeBase = 'https://graph.microsoft.com'
+        AuthorityHost = 'https://login.microsoftonline.com'
         MgEnvironment = 'Global'
         Label = 'Commercial / GCC (Global)'
     }
     'USGov' = @{
         GraphBaseUrl = 'https://graph.microsoft.us/v1.0'
         GraphBetaUrl = 'https://graph.microsoft.us/beta'
+        GraphAuthScopeBase = 'https://graph.microsoft.us'
+        AuthorityHost = 'https://login.microsoftonline.us'
         MgEnvironment = 'USGov'
         Label = 'US Government (GCC High)'
     }
     'USGovDoD' = @{
         GraphBaseUrl = 'https://dod-graph.microsoft.us/v1.0'
         GraphBetaUrl = 'https://dod-graph.microsoft.us/beta'
+        GraphAuthScopeBase = 'https://dod-graph.microsoft.us'
+        AuthorityHost = 'https://login.microsoftonline.us'
         MgEnvironment = 'USGovDoD'
         Label = 'US Government (DoD)'
     }
     'China' = @{
         GraphBaseUrl = 'https://microsoftgraph.chinacloudapi.cn/v1.0'
         GraphBetaUrl = 'https://microsoftgraph.chinacloudapi.cn/beta'
+        GraphAuthScopeBase = 'https://microsoftgraph.chinacloudapi.cn'
+        AuthorityHost = 'https://login.chinacloudapi.cn'
         MgEnvironment = 'China'
         Label = 'China (21Vianet)'
     }

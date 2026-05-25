@@ -2,7 +2,8 @@ $InTUITestBootstrap = {
     $ProjectRoot = Split-Path -Parent $PSScriptRoot
     Set-Variable -Name ProjectRoot -Value $ProjectRoot -Scope Script
 
-    $script:InTUIVersion = '1.0.2'
+    $manifest = Import-PowerShellDataFile -Path (Join-Path $ProjectRoot 'InTUI.psd1')
+    $script:InTUIVersion = $manifest.ModuleVersion.ToString()
     $script:PageSize = 50
     $script:Connected = $false
     $script:CloudEnvironment = 'Global'
@@ -11,24 +12,32 @@ $InTUITestBootstrap = {
         'Global' = @{
             GraphBaseUrl  = 'https://graph.microsoft.com/v1.0'
             GraphBetaUrl  = 'https://graph.microsoft.com/beta'
+            GraphAuthScopeBase = 'https://graph.microsoft.com'
+            AuthorityHost = 'https://login.microsoftonline.com'
             MgEnvironment = 'Global'
             Label         = 'Commercial / GCC (Global)'
         }
         'USGov' = @{
             GraphBaseUrl  = 'https://graph.microsoft.us/v1.0'
             GraphBetaUrl  = 'https://graph.microsoft.us/beta'
+            GraphAuthScopeBase = 'https://graph.microsoft.us'
+            AuthorityHost = 'https://login.microsoftonline.us'
             MgEnvironment = 'USGov'
             Label         = 'US Government (GCC High)'
         }
         'USGovDoD' = @{
             GraphBaseUrl  = 'https://dod-graph.microsoft.us/v1.0'
             GraphBetaUrl  = 'https://dod-graph.microsoft.us/beta'
+            GraphAuthScopeBase = 'https://dod-graph.microsoft.us'
+            AuthorityHost = 'https://login.microsoftonline.us'
             MgEnvironment = 'USGovDoD'
             Label         = 'US Government (DoD)'
         }
         'China' = @{
             GraphBaseUrl  = 'https://microsoftgraph.chinacloudapi.cn/v1.0'
             GraphBetaUrl  = 'https://microsoftgraph.chinacloudapi.cn/beta'
+            GraphAuthScopeBase = 'https://microsoftgraph.chinacloudapi.cn'
+            AuthorityHost = 'https://login.chinacloudapi.cn'
             MgEnvironment = 'China'
             Label         = 'China (21Vianet)'
         }
@@ -50,6 +59,7 @@ $InTUITestBootstrap = {
             [string]$TenantId,
             [string]$ContextScope,
             [switch]$UseDeviceCode,
+            [securestring]$AccessToken,
             [System.Management.Automation.PSCredential]$ClientSecretCredential
         )
     }
@@ -66,6 +76,8 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/AnsiGradient.ps1"
     . "$ProjectRoot/Private/AnsiWidth.ps1"
     . "$ProjectRoot/Private/AnsiCapability.ps1"
+    . "$ProjectRoot/Private/BrowserAuthPages.ps1"
+    . "$ProjectRoot/Private/BrowserAuth.ps1"
     . "$ProjectRoot/Private/RenderPanel.ps1"
     . "$ProjectRoot/Private/Logging.ps1"
     . "$ProjectRoot/Private/UIHelpers.ps1"
@@ -86,3 +98,5 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Views/PimRoleActivation.ps1"
     . "$ProjectRoot/Views/Security.ps1"
 }
+
+$null = $InTUITestBootstrap

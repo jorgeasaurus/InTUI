@@ -4,8 +4,8 @@ function Connect-InTUI {
         Connects to Microsoft Graph for InTUI usage.
     .DESCRIPTION
         Establishes a connection to Microsoft Graph with the required scopes
-        for Intune device, app, user, and group management. Supports interactive
-        auth (browser-based) and service principal auth (ClientId/ClientSecret).
+        for Intune device, app, user, and group management. Supports delegated
+        browser auth, device code auth, and service principal auth (ClientId/ClientSecret).
     .PARAMETER TenantId
         Optional tenant ID or domain to connect to a specific tenant.
         Required for service principal auth.
@@ -15,9 +15,11 @@ function Connect-InTUI {
         Client secret for service principal authentication.
     .PARAMETER Scopes
         Optional custom scopes. Defaults to Intune management scopes.
-        Only used for interactive auth.
+        Only used for delegated auth.
     .PARAMETER UseDeviceCode
         Use device code flow for headless/remote terminals.
+    .PARAMETER UseBrowserAuth
+        Use InTUI's WAM-free PKCE loopback browser flow for delegated auth.
     .PARAMETER Interactive
         Launch the interactive connection wizard to choose environment,
         auth method, and enter credentials via TUI menus.
@@ -52,6 +54,9 @@ function Connect-InTUI {
         [switch]$UseDeviceCode,
 
         [Parameter()]
+        [switch]$UseBrowserAuth,
+
+        [Parameter()]
         [switch]$Interactive,
 
         [Parameter()]
@@ -84,22 +89,25 @@ function Connect-InTUI {
         if ($wizardResult.ClientId) { $ClientId = $wizardResult.ClientId }
         if ($wizardResult.ClientSecret) { $ClientSecret = $wizardResult.ClientSecret }
         if ($wizardResult.UseDeviceCode) { $UseDeviceCode = [switch]$true }
+        if ($wizardResult.UseBrowserAuth) { $UseBrowserAuth = [switch]$true }
     }
 
+    $useClientCredential = $ClientId -and $ClientSecret -and $TenantId
     $params = @{ Environment = $Environment }
     if ($TenantId) { $params['TenantId'] = $TenantId }
     if ($ClientId) { $params['ClientId'] = $ClientId }
     if ($ClientSecret) { $params['ClientSecret'] = $ClientSecret }
     if ($Scopes) { $params['Scopes'] = $Scopes }
     if ($UseDeviceCode) { $params['UseDeviceCode'] = $true }
+    if ($UseBrowserAuth) { $params['UseBrowserAuth'] = $true }
 
     Clear-Host
     Show-InTUIHeader
 
     $envLabel = $script:CloudEnvironments[$Environment].Label
-    $authMode = if ($ClientId -and $ClientSecret) { 'Service Principal' }
+    $authMode = if ($useClientCredential) { 'Service Principal' }
                 elseif ($UseDeviceCode) { 'Device Code' }
-                else { 'Interactive' }
+                else { 'Browser' }
     Write-InTUILog -Message "Initiating connection" -Context @{ Environment = $Environment; TenantId = $TenantId; AuthMode = $authMode }
 
     $result = Show-InTUILoading -Title "[blue]Connecting to Microsoft Graph ($envLabel - $authMode)...[/]" -ScriptBlock {

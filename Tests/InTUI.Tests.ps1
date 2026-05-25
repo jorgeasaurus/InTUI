@@ -1679,8 +1679,8 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
     }
 
     It 'Should request BitLocker recovery key scopes by default' {
-        Mock Connect-MgGraph {
-            param($Scopes, $NoWelcome, $Environment, $TenantId)
+        Mock Connect-InTUIBrowserGraph {
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
             $script:CapturedScopes = $Scopes
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
@@ -1692,8 +1692,8 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
     }
 
     It 'Should request Autopilot service configuration scope by default' {
-        Mock Connect-MgGraph {
-            param($Scopes, $NoWelcome, $Environment, $TenantId)
+        Mock Connect-InTUIBrowserGraph {
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
             $script:CapturedScopes = $Scopes
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
@@ -1719,7 +1719,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
 
     It 'Should set CloudEnvironment script variable when connecting' {
         $script:CloudEnvironment = 'Global'
-        Mock Connect-MgGraph { }
+        Mock Connect-InTUIBrowserGraph { }
         Mock Get-MgContext { return @{ TenantId = 'test-tenant'; Account = 'test@test.com' } }
 
         Connect-InTUIGraph -Environment 'USGov'
@@ -1727,7 +1727,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
     }
 
     It 'Should update GraphBaseUrl when switching to USGov' {
-        Mock Connect-MgGraph { }
+        Mock Connect-InTUIBrowserGraph { }
         Mock Get-MgContext { return @{ TenantId = 'test-tenant'; Account = 'test@test.com' } }
 
         Connect-InTUIGraph -Environment 'USGov'
@@ -1736,7 +1736,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
     }
 
     It 'Should update GraphBaseUrl when switching to USGovDoD' {
-        Mock Connect-MgGraph { }
+        Mock Connect-InTUIBrowserGraph { }
         Mock Get-MgContext { return @{ TenantId = 'test-tenant'; Account = 'test@test.com' } }
 
         Connect-InTUIGraph -Environment 'USGovDoD'
@@ -1745,7 +1745,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
     }
 
     It 'Should update GraphBaseUrl when switching to China' {
-        Mock Connect-MgGraph { }
+        Mock Connect-InTUIBrowserGraph { }
         Mock Get-MgContext { return @{ TenantId = 'test-tenant'; Account = 'test@test.com' } }
 
         Connect-InTUIGraph -Environment 'China'
@@ -1755,7 +1755,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
 
     It 'Should set Connected to true on successful connection' {
         $script:Connected = $false
-        Mock Connect-MgGraph { }
+        Mock Connect-InTUIBrowserGraph { }
         Mock Get-MgContext { return @{ TenantId = 'test-tenant'; Account = 'test@test.com' } }
 
         $result = Connect-InTUIGraph -Environment 'Global'
@@ -1773,42 +1773,65 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         $script:Account | Should -Be 'InTUI Graph App'
     }
 
+    It 'Should reject delegated auth switches with client credential auth' {
+        Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called for conflicting auth modes' }
+        Mock Write-InTUIText { }
+
+        $result = Connect-InTUIGraph -TenantId 'test' -ClientId 'client-id' -ClientSecret 'secret' -UseBrowserAuth
+
+        $result | Should -BeFalse
+        Should -Invoke Connect-MgGraph -Times 0 -Exactly
+    }
+
     It 'Should return false when Get-MgContext returns null' {
         $script:Connected = $false
-        Mock Connect-MgGraph { }
+        Mock Connect-InTUIBrowserGraph { }
         Mock Get-MgContext { return $null }
 
         $result = Connect-InTUIGraph -Environment 'Global'
         $result | Should -BeFalse
     }
 
-    It 'Should return false when Connect-MgGraph throws' {
+    It 'Should return false when browser auth throws' {
         $script:Connected = $false
-        Mock Connect-MgGraph { throw "Auth failed" }
+        Mock Connect-InTUIBrowserGraph { throw "Auth failed" }
 
         $result = Connect-InTUIGraph -Environment 'Global'
         $result | Should -BeFalse
     }
 
-    It 'Should pass NoWelcome parameter to Connect-MgGraph' {
+    It 'Should pass NoWelcome parameter to Connect-MgGraph for device code auth' {
         Mock Connect-MgGraph {
             param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
             $script:CapturedNoWelcome = $NoWelcome
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
 
-        Connect-InTUIGraph -Environment 'Global'
+        Connect-InTUIGraph -Environment 'Global' -UseDeviceCode
         $script:CapturedNoWelcome | Should -BeTrue
     }
 
-    It 'Should use process-scoped delegated auth for interactive connections' {
+    It 'Should default delegated auth to the custom browser helper' {
+        Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called for default delegated auth' }
+        Mock Connect-InTUIBrowserGraph {
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
+            $script:CapturedBrowserDefaultEnvironment = $EnvironmentConfig.MgEnvironment
+        }
+        Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
+
+        Connect-InTUIGraph -Environment 'Global'
+
+        $script:CapturedBrowserDefaultEnvironment | Should -Be 'Global'
+    }
+
+    It 'Should use process-scoped delegated auth for device code connections' {
         Mock Connect-MgGraph {
             param($Scopes, $NoWelcome, $Environment, $TenantId, $ContextScope)
             $script:CapturedContextScope = $ContextScope
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
 
-        Connect-InTUIGraph -Environment 'Global'
+        Connect-InTUIGraph -Environment 'Global' -UseDeviceCode
 
         $script:CapturedContextScope | Should -Be 'Process'
     }
@@ -1834,9 +1857,10 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
 
-        Connect-InTUIGraph -Environment 'USGov'
+        Connect-InTUIGraph -Environment 'USGov' -UseDeviceCode
         $script:CapturedMgEnv | Should -Be 'USGov'
     }
+
 }
 
 Describe 'Show-InTUIGraphScopes' {
@@ -1916,6 +1940,7 @@ Describe 'Start-InTUI Session Menu' {
         $startSource | Should -Match "'Current Graph Scopes'"
         $startSource | Should -Match 'Show-InTUIGraphScopes'
     }
+
 }
 
 Describe 'Get-InTUIPagedResults Query Building' {
