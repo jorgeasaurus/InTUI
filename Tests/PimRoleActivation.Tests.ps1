@@ -745,6 +745,19 @@ Describe 'PIM Role Activation Helpers' {
         Get-InTUIPimDeactivationMinimumAgeMessage -Role $role -Now $now | Should -Match 'less than 5 minutes'
     }
 
+    It 'Should derive deactivation minimum age messages from the configured threshold' {
+        $now = [datetime]'2026-05-25T12:00:00Z'
+        $role = [pscustomobject]@{
+            DisplayName   = 'Global Administrator'
+            StartDateTime = $now.AddMinutes(-3).ToString('o')
+        }
+
+        $message = Get-InTUIPimDeactivationMinimumAgeMessage -Role $role -Now $now -MinimumAge ([timespan]::FromMinutes(10))
+
+        $message | Should -Match 'less than 10 minute'
+        $message | Should -Match 'Wait about 7 minute'
+    }
+
     It 'Should allow roles activated at least five minutes ago' {
         $now = [datetime]'2026-05-25T12:00:00Z'
         $role = [pscustomobject]@{

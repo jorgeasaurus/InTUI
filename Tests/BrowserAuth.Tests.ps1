@@ -157,7 +157,7 @@ Describe 'Browser Auth Helpers' {
 
     It 'Should connect Graph with the acquired browser access token' {
         Mock Get-InTUIBrowserAccessToken { return 'token-value' }
-        Mock Disconnect-MgGraph { }
+        Mock Disconnect-MgGraph { throw 'Connect-InTUIBrowserGraph should not disconnect the current context before token handoff' }
         Mock Connect-MgGraph {
             param($AccessToken, $NoWelcome, $Environment)
             $script:CapturedAccessToken = $AccessToken
@@ -170,6 +170,7 @@ Describe 'Browser Auth Helpers' {
         $script:CapturedAccessToken | Should -BeOfType ([securestring])
         $script:CapturedAccessTokenEnvironment | Should -Be 'USGov'
         $script:CapturedAccessTokenNoWelcome | Should -BeTrue
+        Should -Invoke Disconnect-MgGraph -Times 0 -Exactly
     }
 
     It 'Should preserve the current Graph context when browser token acquisition fails' {

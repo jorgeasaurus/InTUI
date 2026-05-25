@@ -319,8 +319,6 @@ function Connect-InTUIBrowserGraph {
         throw 'Browser authentication did not return an access token.'
     }
 
-    Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-
     $secureToken = ConvertTo-SecureString -String $accessToken -AsPlainText -Force
     Connect-MgGraph -AccessToken $secureToken -NoWelcome:$true -Environment $EnvironmentConfig.MgEnvironment
 }

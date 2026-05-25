@@ -637,6 +637,20 @@ function Test-InTUIPimRoleCanDeactivate {
     return ($null -eq $activeDuration -or $activeDuration -ge $MinimumAge)
 }
 
+function Format-InTUIPimMinuteText {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [int]$Minutes
+    )
+
+    if ($Minutes -eq 1) {
+        return '1 minute'
+    }
+
+    return "$Minutes minutes"
+}
+
 function Get-InTUIPimDeactivationMinimumAgeMessage {
     [CmdletBinding()]
     param(
@@ -658,8 +672,11 @@ function Get-InTUIPimDeactivationMinimumAgeMessage {
     $remaining = $MinimumAge - $activeDuration
     $remainingSeconds = [Math]::Max(1, [int][Math]::Ceiling($remaining.TotalSeconds))
     $remainingMinutes = [Math]::Ceiling($remainingSeconds / 60)
+    $minimumAgeMinutes = [Math]::Max(1, [int][Math]::Ceiling($MinimumAge.TotalMinutes))
+    $minimumAgeText = Format-InTUIPimMinuteText -Minutes $minimumAgeMinutes
+    $remainingText = Format-InTUIPimMinuteText -Minutes $remainingMinutes
 
-    return "PIM role was activated less than 5 minutes ago. Wait about $remainingMinutes minute(s), then try deactivating again."
+    return "PIM role was activated less than $minimumAgeText ago. Wait about $remainingText, then try deactivating again."
 }
 
 function New-InTUIPimRoleChangeResult {
