@@ -14,24 +14,6 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
   <img src="Media/Intui.png" alt="InTUI Screenshot" width="700">
 </p>
 
-## Screenshots
-
-<p align="center">
-  <img src="Media/Auth.png" alt="InTUI branded browser authentication page" width="420">
-</p>
-
-<p align="center">
-  <img src="Media/PIMActFlow.png" alt="InTUI PIM activation flow" width="520">
-</p>
-
-<p align="center">
-  <img src="Media/PIMAct.png" alt="InTUI PIM activation confirmation page" width="520">
-</p>
-
-<p align="center">
-  <img src="Media/PIMDeact.png" alt="InTUI PIM deactivation confirmation page" width="520">
-</p>
-
 ## Features
 
 - **Devices** - Browse all managed devices, filter by OS (Windows, iOS, macOS, Android), view compliance overview, device details with hardware info, Defender threat status panel, execute remote actions (sync, restart, rename, retire, wipe), and bulk operations
@@ -50,6 +32,14 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
 - **Multi-Tenant** - Save tenant profiles for quick switching and tenant health summary on connect
 - **Dashboard** - Summary panels with device, app, user, and group counts plus compliance statistics, with live auto-refresh mode
 - **Connection Wizard** - Interactive TUI-driven connection flow with cloud environment selection, auth method choice (browser, device code, service principal), and saved tenant profiles
+
+### Entra ID PIM
+
+Activate and deactivate eligible directory roles from the Security menu. InTUI warns on already-active roles, prevents too-soon deactivation attempts, and refreshes the delegated browser token after role changes.
+
+<p align="center">
+  <img src="Media/PIMActFlow.png" alt="InTUI Entra ID PIM activation flow" width="560">
+</p>
 
 ### Tools
 
@@ -125,6 +115,10 @@ InTUI supports both delegated user sessions and app-only service principal sessi
 - **Clouds** - Global/GCC, GCC High, DoD, and China endpoints are supported through the `-Environment` parameter.
 
 For browser auth, InTUI uses its own PKCE loopback flow and then hands the acquired access token to `Connect-MgGraph -AccessToken`. This avoids WAM-dependent interactive auth while preserving Microsoft Graph SDK request handling.
+
+<p align="center">
+  <img src="Media/Auth.png" alt="InTUI branded browser authentication completion page" width="420">
+</p>
 
 ### Known Intune Authorization Issue
 
