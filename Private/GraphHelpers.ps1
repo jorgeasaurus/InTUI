@@ -248,6 +248,7 @@ function Connect-InTUIGraph {
 }
 
 function Reconnect-InTUIGraph {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Justification = 'Reconnect is the established internal verb for refreshing the active Graph session.')]
     [CmdletBinding()]
     param(
         [Parameter()]

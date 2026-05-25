@@ -251,7 +251,7 @@ function Get-InTUIBrowserAccessToken {
 
         $context = $contextTask.Result
         $code = $context.Request.QueryString['code']
-        $error = $context.Request.QueryString['error']
+        $authError = $context.Request.QueryString['error']
         $errorDescription = $context.Request.QueryString['error_description']
         $returnedState = $context.Request.QueryString['state']
 
@@ -266,7 +266,7 @@ function Get-InTUIBrowserAccessToken {
             throw 'OAuth state mismatch. Authentication was cancelled for safety.'
         }
         if ([string]::IsNullOrWhiteSpace($code)) {
-            throw "Authorization failed: $error - $errorDescription"
+            throw "Authorization failed: $authError - $errorDescription"
         }
 
         $body = @{

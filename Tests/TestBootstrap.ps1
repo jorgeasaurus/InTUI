@@ -97,3 +97,5 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Views/PimRoleActivation.ps1"
     . "$ProjectRoot/Views/Security.ps1"
 }
+
+$null = $InTUITestBootstrap

@@ -675,7 +675,7 @@ function New-InTUIPimRoleChangeResult {
         [string]$RequestId,
 
         [Parameter()]
-        [string]$Error,
+        [string]$ErrorMessage,
 
         [Parameter()]
         [object]$RawResponse
@@ -686,7 +686,7 @@ function New-InTUIPimRoleChangeResult {
         RoleName    = $Role.DisplayName
         Status      = $Status
         RequestId   = $RequestId
-        Error       = $Error
+        Error       = $ErrorMessage
         RawResponse = $RawResponse
     }
 }
@@ -704,7 +704,7 @@ function New-InTUIPimDeactivationPlan {
     foreach ($role in @($Roles)) {
         $minimumAgeMessage = Get-InTUIPimDeactivationMinimumAgeMessage -Role $role
         if ($minimumAgeMessage) {
-            $blockedResults.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Blocked' -Error $minimumAgeMessage))
+            $blockedResults.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Blocked' -ErrorMessage $minimumAgeMessage))
         }
         else {
             $allowedRoles.Add($role)
@@ -755,7 +755,7 @@ function Invoke-InTUIPimRoleActivation {
                 Error            = $errorMessage
                 Reason           = $redactedReason
             }
-            $results.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Failed' -Error $errorMessage))
+            $results.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Failed' -ErrorMessage $errorMessage))
             continue
         }
 
@@ -830,7 +830,7 @@ function Invoke-InTUIPimRoleDeactivation {
                 Error            = $errorMessage
                 Reason           = $redactedReason
             }
-            $results.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Failed' -Error $errorMessage))
+            $results.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Failed' -ErrorMessage $errorMessage))
             continue
         }
 
