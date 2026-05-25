@@ -2,7 +2,7 @@ $InTUITestBootstrap = {
     $ProjectRoot = Split-Path -Parent $PSScriptRoot
     Set-Variable -Name ProjectRoot -Value $ProjectRoot -Scope Script
 
-    $script:InTUIVersion = '1.0.2'
+    $script:InTUIVersion = '1.0.3'
     $script:PageSize = 50
     $script:Connected = $false
     $script:CloudEnvironment = 'Global'
