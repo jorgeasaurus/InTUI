@@ -59,58 +59,6 @@ function ConvertTo-InTUIBrowserAuthScope {
     } | Select-Object -Unique)
 }
 
-function New-InTUIBrowserAuthOptions {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [string]$SuccessPurpose = 'Authentication',
-
-        [Parameter()]
-        [string]$ErrorPurpose = 'Authentication'
-    )
-
-    Assert-InTUIBrowserAuthPurpose -Purpose $SuccessPurpose
-    Assert-InTUIBrowserAuthPurpose -Purpose $ErrorPurpose
-
-    $options = [pscustomobject]@{
-        SuccessPurpose = $SuccessPurpose
-        ErrorPurpose   = $ErrorPurpose
-    }
-    $options.PSObject.TypeNames.Insert(0, 'InTUI.BrowserAuthOptions')
-    return $options
-}
-
-function Get-InTUIBrowserAuthOptionPurpose {
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [ValidateSet('Success', 'Error')]
-        [string]$Type,
-
-        [Parameter()]
-        [object]$Options
-    )
-
-    if ($null -eq $Options) {
-        return 'Authentication'
-    }
-
-    if ($Options.PSObject.TypeNames -notcontains 'InTUI.BrowserAuthOptions') {
-        throw 'Browser auth options must be created with New-InTUIBrowserAuthOptions.'
-    }
-
-    $propertyName = if ($Type -eq 'Success') { 'SuccessPurpose' } else { 'ErrorPurpose' }
-    $purpose = [string]$Options.$propertyName
-    try {
-        Assert-InTUIBrowserAuthPurpose -Purpose $purpose
-    }
-    catch {
-        throw "Browser auth option '$propertyName' has invalid purpose '$purpose'."
-    }
-
-    return $purpose
-}
-
 function Resolve-InTUIBrowserAuthHtml {
     [CmdletBinding()]
     param(
@@ -119,10 +67,14 @@ function Resolve-InTUIBrowserAuthHtml {
         [string]$Type,
 
         [Parameter()]
-        [object]$Options
+        [string]$SuccessPurpose = 'Authentication',
+
+        [Parameter()]
+        [string]$ErrorPurpose = 'Authentication'
     )
 
-    $purpose = Get-InTUIBrowserAuthOptionPurpose -Type $Type -Options $Options
+    $purpose = if ($Type -eq 'Success') { $SuccessPurpose } else { $ErrorPurpose }
+    Assert-InTUIBrowserAuthPurpose -Purpose $purpose
     return Get-InTUIBrowserAuthHtml -Type $Type -Purpose $purpose
 }
 
@@ -246,7 +198,10 @@ function Get-InTUIBrowserAccessToken {
         [string]$Claims,
 
         [Parameter()]
-        [object]$Options
+        [string]$SuccessPurpose = 'Authentication',
+
+        [Parameter()]
+        [string]$ErrorPurpose = 'Authentication'
     )
 
     $resolvedClientId = if (-not [string]::IsNullOrWhiteSpace($ClientId)) {
@@ -257,8 +212,8 @@ function Get-InTUIBrowserAccessToken {
     }
 
     $resolvedScopes = ConvertTo-InTUIBrowserAuthScope -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig
-    $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -Options $Options
-    $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -Options $Options
+    $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessPurpose $SuccessPurpose -ErrorPurpose $ErrorPurpose
+    $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -SuccessPurpose $SuccessPurpose -ErrorPurpose $ErrorPurpose
     $authorityHost = if ([string]::IsNullOrWhiteSpace([string]$EnvironmentConfig.AuthorityHost)) {
         'https://login.microsoftonline.com'
     }
@@ -353,10 +308,13 @@ function Connect-InTUIBrowserGraph {
         [string]$ClientId,
 
         [Parameter()]
-        [object]$Options
+        [string]$SuccessPurpose = 'Authentication',
+
+        [Parameter()]
+        [string]$ErrorPurpose = 'Authentication'
     )
 
-    $accessToken = Get-InTUIBrowserAccessToken -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -ClientId $ClientId -Options $Options
+    $accessToken = Get-InTUIBrowserAccessToken -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -ClientId $ClientId -SuccessPurpose $SuccessPurpose -ErrorPurpose $ErrorPurpose
     if ([string]::IsNullOrWhiteSpace($accessToken)) {
         throw 'Browser authentication did not return an access token.'
     }

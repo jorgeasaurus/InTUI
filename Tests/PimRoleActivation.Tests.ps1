@@ -336,7 +336,8 @@ Describe 'PIM Role Activation Helpers' {
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
             $UseDeviceCode -eq $false -and
-            $BrowserAuthOptions.SuccessPurpose -eq 'PimActivation' -and
+            $UseBrowserAuth -and
+            $BrowserSuccessPurpose -eq 'PimActivation' -and
             @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
             $Scopes -contains 'User.Read.All' -and
             $Scopes -contains 'RoleManagement.Read.Directory' -and
@@ -368,7 +369,7 @@ Describe 'PIM Role Activation Helpers' {
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
             $UseDeviceCode -eq $false -and
             $UseBrowserAuth -and
-            $BrowserAuthOptions.SuccessPurpose -eq 'PimDeactivation' -and
+            $BrowserSuccessPurpose -eq 'PimDeactivation' -and
             @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
             $Scopes -contains 'User.Read.All' -and
             $Scopes -contains 'RoleManagement.Read.Directory' -and
@@ -394,7 +395,7 @@ Describe 'PIM Role Activation Helpers' {
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
             $UseBrowserAuth -and
             -not $UseDeviceCode -and
-            $BrowserAuthOptions.SuccessPurpose -eq 'PimDeactivation'
+            $BrowserSuccessPurpose -eq 'PimDeactivation'
         }
     }
 
@@ -415,8 +416,7 @@ Describe 'PIM Role Activation Helpers' {
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
             $UseDeviceCode -and
-            -not $UseBrowserAuth -and
-            $null -eq $BrowserAuthOptions
+            -not $UseBrowserAuth
         }
     }
 

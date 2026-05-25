@@ -198,12 +198,11 @@ function Show-InTUIPimRoleDeactivation {
         return
     }
 
-    $rolesTooRecent = @($selectedRoles | Where-Object { -not (Test-InTUIPimRoleCanDeactivate -Role $_) })
-    if ($rolesTooRecent.Count -gt 0) {
+    $deactivationPlan = New-InTUIPimDeactivationPlan -Roles $selectedRoles
+    if ($deactivationPlan.BlockedResults.Count -gt 0) {
         Show-InTUIWarning 'Some selected PIM roles were activated less than 5 minutes ago and cannot be deactivated yet.'
-        foreach ($role in $rolesTooRecent) {
-            $message = Get-InTUIPimDeactivationMinimumAgeMessage -Role $role
-            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $role.DisplayName): $(ConvertTo-InTUISafeMarkup -Text $message)[/]"
+        foreach ($blockedResult in $deactivationPlan.BlockedResults) {
+            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $blockedResult.RoleName): $(ConvertTo-InTUISafeMarkup -Text $blockedResult.Error)[/]"
         }
     }
 
@@ -213,7 +212,7 @@ function Show-InTUIPimRoleDeactivation {
     }
 
     $results = Show-InTUILoading -Title "[red]Submitting PIM deactivation request(s)...[/]" -ScriptBlock {
-        Invoke-InTUIPimRoleDeactivation -Roles $selectedRoles -Reason $reason
+        Invoke-InTUIPimRoleDeactivation -Plan $deactivationPlan -Reason $reason
     }
 
     Start-Sleep -Seconds 2
@@ -441,16 +440,14 @@ function Complete-InTUIPimRoleChangeReauth {
     }
 
     $reauthScopes = Get-InTUIPimPostRoleChangeRefreshScopes
-    $useBrowserAuth = -not $script:UseDeviceCode
-    $browserAuthOptions = if ($useBrowserAuth) {
-        New-InTUIBrowserAuthOptions -SuccessPurpose $config.BrowserSuccessPurpose
-    }
-    else {
-        $null
-    }
+    $reauthMode = Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$script:UseBrowserAuth -DefaultMode BrowserAuth
 
     $refreshed = Show-InTUILoading -Title $config.LoadingTitle -ScriptBlock {
-        Reconnect-InTUIGraph -Scopes $reauthScopes -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$useBrowserAuth -BrowserAuthOptions $browserAuthOptions
+        Reconnect-InTUIGraph `
+            -Scopes $reauthScopes `
+            -UseDeviceCode:($reauthMode -eq 'DeviceCode') `
+            -UseBrowserAuth:($reauthMode -eq 'BrowserAuth') `
+            -BrowserSuccessPurpose $config.BrowserSuccessPurpose
     }
 
     if ($refreshed) {

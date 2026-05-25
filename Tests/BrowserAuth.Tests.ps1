@@ -142,27 +142,17 @@ Describe 'Browser Auth Helpers' {
         $successHtml | Should -Not -Match 'PIM Activation Successful'
     }
 
-    It 'Should resolve browser auth page intent from options' {
-        $options = New-InTUIBrowserAuthOptions -SuccessPurpose PimDeactivation
-
-        $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -Options $options
-        $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -Options $options
+    It 'Should resolve browser auth page intent from explicit purpose parameters' {
+        $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessPurpose PimDeactivation
+        $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -ErrorPurpose Authentication
 
         $successHtml | Should -Match 'PIM Deactivation Successful'
         $errorHtml | Should -Match 'Authentication Failed'
     }
 
-    It 'Should reject ad-hoc browser auth option objects' {
-        { Resolve-InTUIBrowserAuthHtml -Type Success -Options ([pscustomobject]@{ SuccessPurpose = 'PimActivation' }) } |
-            Should -Throw '*New-InTUIBrowserAuthOptions*'
-    }
-
-    It 'Should reject invalid browser auth option purposes' {
-        $options = New-InTUIBrowserAuthOptions
-        $options.SuccessPurpose = 'TypoPurpose'
-
-        { Resolve-InTUIBrowserAuthHtml -Type Success -Options $options } |
-            Should -Throw "*invalid purpose 'TypoPurpose'*"
+    It 'Should reject invalid browser auth purpose parameters' {
+        { Resolve-InTUIBrowserAuthHtml -Type Success -SuccessPurpose TypoPurpose } |
+            Should -Throw '*Invalid browser auth purpose*'
     }
 
     It 'Should connect Graph with the acquired browser access token' {
