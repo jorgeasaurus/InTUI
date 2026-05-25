@@ -133,6 +133,21 @@ function Get-InTUIPimRoleKey {
     return "$($Role.RoleDefinitionId)|$($Role.DirectoryScopeId)|$($Role.AppScopeId)"
 }
 
+function New-InTUIPimRoleKeySet {
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [object[]]$Roles = @()
+    )
+
+    $roleKeys = @{}
+    foreach ($role in @($Roles | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.RoleDefinitionId) })) {
+        $roleKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
+    }
+
+    return $roleKeys
+}
+
 function Get-InTUIPimScopeLabel {
     [CmdletBinding()]
     param(
@@ -708,6 +723,35 @@ function New-InTUIPimRoleChangeResult {
     }
 }
 
+function New-InTUIPimActivationPlan {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object[]]$Roles,
+
+        [Parameter()]
+        [object[]]$ActiveRoles = @()
+    )
+
+    $activeRoleKeys = New-InTUIPimRoleKeySet -Roles $ActiveRoles
+    $allowedRoles = [System.Collections.Generic.List[object]]::new()
+    $blockedResults = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($role in @($Roles)) {
+        if ($activeRoleKeys.ContainsKey((Get-InTUIPimRoleKey -Role $role))) {
+            $blockedResults.Add((New-InTUIPimRoleChangeResult -Role $role -Status 'Blocked' -ErrorMessage 'PIM role is already active. Deactivate it first or wait for it to expire before activating again.'))
+        }
+        else {
+            $allowedRoles.Add($role)
+        }
+    }
+
+    [pscustomobject]@{
+        AllowedRoles    = $allowedRoles.ToArray()
+        BlockedResults = $blockedResults.ToArray()
+    }
+}
+
 function New-InTUIPimDeactivationPlan {
     [CmdletBinding()]
     param(
@@ -737,21 +781,46 @@ function New-InTUIPimDeactivationPlan {
 function Invoke-InTUIPimRoleActivation {
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)]
+        [Parameter()]
         [object[]]$Roles,
 
-        [Parameter(Mandatory)]
+        [Parameter()]
         [ValidateRange(1, 24)]
         [int]$Hours,
 
-        [Parameter(Mandatory)]
-        [string]$Reason
+        [Parameter()]
+        [string]$Reason,
+
+        [Parameter()]
+        [object]$Plan
     )
+
+    if ($null -eq $Plan -and $null -eq $Roles) {
+        throw 'PIM activation requires roles or an activation plan.'
+    }
+    if ($Hours -lt 1) {
+        throw 'Activation duration is required.'
+    }
+    if (-not (Test-InTUIPimReason -Reason $Reason)) {
+        throw 'Activation reason is required.'
+    }
 
     $results = [System.Collections.Generic.List[object]]::new()
     $redactedReason = ConvertTo-InTUIPimRedactedReason -Reason $Reason
+    $activationPlan = if ($Plan) { $Plan } else { New-InTUIPimActivationPlan -Roles $Roles }
 
-    foreach ($role in @($Roles)) {
+    foreach ($blockedResult in @($activationPlan.BlockedResults)) {
+        $role = $blockedResult.Role
+        Write-InTUILog -Level 'WARN' -Message 'PIM activation skipped because role is already active' -Context @{
+            RoleName         = $role.DisplayName
+            RoleDefinitionId = $role.RoleDefinitionId
+            DirectoryScopeId = $role.DirectoryScopeId
+            Error            = $blockedResult.Error
+        }
+        $results.Add($blockedResult)
+    }
+
+    foreach ($role in @($activationPlan.AllowedRoles)) {
         $body = New-InTUIPimActivationRequestBody -Role $role -Hours $Hours -Reason $Reason
         Write-InTUILog -Message 'PIM activation requested' -Context @{
             RoleName         = $role.DisplayName

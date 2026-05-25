@@ -589,6 +589,25 @@ Describe 'PIM Role Activation Helpers' {
         $choices[3] | Should -Be '[white]Global Reader[/] [grey]| Scope: Tenant[/]'
     }
 
+    It 'Should split already-active roles out of activation plans' {
+        $roles = @(
+            [pscustomobject]@{ DisplayName = 'Global Administrator'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ DisplayName = 'Global Reader'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+        $active = @(
+            [pscustomobject]@{ DisplayName = 'Global Administrator'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+
+        $plan = New-InTUIPimActivationPlan -Roles $roles -ActiveRoles $active
+
+        $plan.AllowedRoles | Should -HaveCount 1
+        $plan.AllowedRoles[0].DisplayName | Should -Be 'Global Reader'
+        $plan.BlockedResults | Should -HaveCount 1
+        $plan.BlockedResults[0].RoleName | Should -Be 'Global Administrator'
+        $plan.BlockedResults[0].Status | Should -Be 'Blocked'
+        $plan.BlockedResults[0].Error | Should -Match 'already active'
+    }
+
     It 'Should label active roles in the activation picker' {
         $role = [pscustomobject]@{
             DisplayName      = 'Global Reader'
@@ -811,6 +830,27 @@ Describe 'PIM Role Activation Helpers' {
         $results[0].Error | Should -Be 'Denied by policy'
         $results[1].Status | Should -Be 'Granted'
         $results[1].RequestId | Should -Be 'request-2'
+    }
+
+    It 'Should not submit activation requests for roles already active in the activation plan' {
+        $roles = @(
+            [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Administrator'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
+            [pscustomobject]@{ Id = 'assignment-2'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
+        )
+        $plan = New-InTUIPimActivationPlan -Roles $roles -ActiveRoles @($roles[0])
+        Mock Invoke-InTUIGraphRequest {
+            return [pscustomobject]@{ id = 'request-2'; status = 'Granted' }
+        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-2' }
+
+        $results = Invoke-InTUIPimRoleActivation -Plan $plan -Hours 1 -Reason 'INC12345 investigating a device'
+
+        $results | Should -HaveCount 2
+        $results[0].RoleName | Should -Be 'Global Administrator'
+        $results[0].Status | Should -Be 'Blocked'
+        $results[1].RoleName | Should -Be 'Global Reader'
+        $results[1].Status | Should -Be 'Granted'
+        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly
+        Should -Invoke Invoke-InTUIGraphRequest -Times 0 -Exactly -ParameterFilter { $Body.roleDefinitionId -eq 'role-1' }
     }
 
     It 'Should not log full reason text when activating roles' {

@@ -120,6 +120,20 @@ function Show-InTUIPimRoleActivation {
         return
     }
 
+    $activationPlan = New-InTUIPimActivationPlan -Roles $selectedRoles -ActiveRoles $activeRoles
+    if ($activationPlan.BlockedResults.Count -gt 0) {
+        Show-InTUIWarning 'Some selected PIM roles are already active and will not be activated again.'
+        foreach ($blockedResult in $activationPlan.BlockedResults) {
+            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $blockedResult.RoleName): $(ConvertTo-InTUISafeMarkup -Text $blockedResult.Error)[/]"
+        }
+    }
+
+    if ($activationPlan.AllowedRoles.Count -eq 0) {
+        Show-InTUIPimActivationResults -Results $activationPlan.BlockedResults
+        Read-InTUIKey
+        return
+    }
+
     $hours = Read-InTUIPimDurationInput -MaximumHours 8
     if ($null -eq $hours) {
         return
@@ -130,12 +144,12 @@ function Show-InTUIPimRoleActivation {
         return
     }
 
-    if (-not (Confirm-InTUIPimActivation -Roles $selectedRoles -Hours $hours -Reason $reason)) {
+    if (-not (Confirm-InTUIPimActivation -Roles $activationPlan.AllowedRoles -Hours $hours -Reason $reason)) {
         return
     }
 
     $results = Show-InTUILoading -Title "[red]Submitting PIM activation request(s)...[/]" -ScriptBlock {
-        Invoke-InTUIPimRoleActivation -Roles $selectedRoles -Hours $hours -Reason $reason
+        Invoke-InTUIPimRoleActivation -Plan $activationPlan -Hours $hours -Reason $reason
     }
 
     Start-Sleep -Seconds 2
@@ -313,10 +327,7 @@ function Get-InTUIPimActivationRoleChoices {
         [object[]]$ActiveRoles = @()
     )
 
-    $activeRoleKeys = @{}
-    foreach ($role in @($ActiveRoles)) {
-        $activeRoleKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
-    }
+    $activeRoleKeys = New-InTUIPimRoleKeySet -Roles $ActiveRoles
 
     $roleChoices = @()
     foreach ($role in @($EligibleRoles)) {
