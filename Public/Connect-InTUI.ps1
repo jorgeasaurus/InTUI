@@ -19,7 +19,7 @@ function Connect-InTUI {
     .PARAMETER UseDeviceCode
         Use device code flow for headless/remote terminals.
     .PARAMETER UseBrowserAuth
-        Use InTUI's WAM-free system browser flow for delegated auth.
+        Use InTUI's WAM-free PKCE loopback browser flow for delegated auth.
     .PARAMETER Interactive
         Launch the interactive connection wizard to choose environment,
         auth method, and enter credentials via TUI menus.

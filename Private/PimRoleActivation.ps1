@@ -785,7 +785,6 @@ function Invoke-InTUIPimRoleActivation {
         [object[]]$Roles,
 
         [Parameter()]
-        [ValidateRange(1, 24)]
         [int]$Hours,
 
         [Parameter()]
@@ -800,6 +799,9 @@ function Invoke-InTUIPimRoleActivation {
     }
     if ($Hours -lt 1) {
         throw 'Activation duration is required.'
+    }
+    if ($Hours -gt 24) {
+        throw 'Activation duration cannot exceed 24 hours.'
     }
     if (-not (Test-InTUIPimReason -Reason $Reason)) {
         throw 'Activation reason is required.'

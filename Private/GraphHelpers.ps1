@@ -132,7 +132,7 @@ function Connect-InTUIGraph {
     .PARAMETER Environment
         Cloud environment: Global, USGov, USGovDoD, or China.
     .PARAMETER UseBrowserAuth
-        Use InTUI's WAM-free MSAL system browser flow for delegated auth.
+        Use InTUI's WAM-free PKCE loopback browser flow for delegated auth.
     .PARAMETER BrowserSuccessPurpose
         Browser auth success page purpose.
     .PARAMETER BrowserErrorPurpose

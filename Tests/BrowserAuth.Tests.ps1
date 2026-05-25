@@ -35,7 +35,8 @@ Describe 'Browser Auth Helpers' {
         $script:CapturedBrowserEnvironment = $null
         $script:CapturedBrowserTenant = $null
         $script:CapturedBrowserClientId = $null
-        $script:CapturedBrowserOptions = $null
+        $script:CapturedBrowserSuccessPurpose = $null
+        $script:CapturedBrowserErrorPurpose = $null
     }
 
     It 'Should have UseBrowserAuth parameter' {
@@ -46,12 +47,13 @@ Describe 'Browser Auth Helpers' {
     It 'Should route delegated auth through the custom browser auth helper by default' {
         Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called directly for browser auth' }
         Mock Connect-InTUIBrowserGraph {
-            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $Options)
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
             $script:CapturedBrowserScopes = $Scopes
             $script:CapturedBrowserEnvironment = $EnvironmentConfig.MgEnvironment
             $script:CapturedBrowserTenant = $TenantId
             $script:CapturedBrowserClientId = $ClientId
-            $script:CapturedBrowserOptions = $Options
+            $script:CapturedBrowserSuccessPurpose = $SuccessPurpose
+            $script:CapturedBrowserErrorPurpose = $ErrorPurpose
         }
         Mock Get-MgContext { return @{ TenantId = 'tenant-id'; Account = 'admin@contoso.com' } }
 
@@ -63,7 +65,8 @@ Describe 'Browser Auth Helpers' {
         $script:CapturedBrowserEnvironment | Should -Be 'Global'
         $script:CapturedBrowserTenant | Should -Be 'tenant-id'
         $script:CapturedBrowserClientId | Should -Be 'client-id'
-        $script:CapturedBrowserOptions | Should -BeNullOrEmpty
+        $script:CapturedBrowserSuccessPurpose | Should -Be 'Authentication'
+        $script:CapturedBrowserErrorPurpose | Should -Be 'Authentication'
     }
 
     It 'Should reject conflicting delegated auth modes' {

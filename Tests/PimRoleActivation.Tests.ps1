@@ -808,6 +808,34 @@ Describe 'PIM Role Activation Helpers' {
         { New-InTUIPimDeactivationRequestBody -Role $role } | Should -Throw
     }
 
+    It 'Should require an activation duration before submitting activation requests' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            DisplayName      = 'Global Reader'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+        }
+
+        { Invoke-InTUIPimRoleActivation -Roles @($role) -Reason 'INC12345 investigating a device' } |
+            Should -Throw '*Activation duration is required*'
+    }
+
+    It 'Should reject activation durations over 24 hours before submitting activation requests' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            DisplayName      = 'Global Reader'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+        }
+
+        { Invoke-InTUIPimRoleActivation -Roles @($role) -Hours 25 -Reason 'INC12345 investigating a device' } |
+            Should -Throw '*Activation duration cannot exceed 24 hours*'
+    }
+
     It 'Should continue activating remaining roles after one failure' {
         $roles = @(
             [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
