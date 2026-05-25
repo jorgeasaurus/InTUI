@@ -1,4 +1,4 @@
-function Get-InTUIPimRequiredScopes {
+function Get-InTUIPimPermissionScopes {
     [CmdletBinding()]
     param()
 
@@ -9,15 +9,11 @@ function Get-InTUIPimRequiredScopes {
     )
 }
 
-function Get-InTUIPimReauthAdditionalScopes {
+function Get-InTUIPimPostRoleChangeRefreshScopes {
     [CmdletBinding()]
     param()
 
-    return @(
-        'DeviceManagementManagedDevices.Read.All',
-        'DeviceManagementConfiguration.Read.All',
-        'DeviceManagementApps.Read.All'
-    )
+    return Get-InTUIPimConnectionScopes
 }
 
 function Get-InTUIPimConnectionScopes {
@@ -39,17 +35,14 @@ function Get-InTUIPimConnectionScopes {
         'BitlockerKey.Read.All'
     )
 
-    return @($baseScopes + (Get-InTUIPimRequiredScopes) + (Get-InTUIPimReauthAdditionalScopes) | Select-Object -Unique)
+    return @($baseScopes + (Get-InTUIPimPermissionScopes) | Select-Object -Unique)
 }
 
-function Get-InTUIPimReauthScopes {
+function Get-InTUIPimMinimumDeactivationAge {
     [CmdletBinding()]
-    param(
-        [Parameter()]
-        [string[]]$Scopes = @()
-    )
+    param()
 
-    return @($Scopes + (Get-InTUIPimConnectionScopes) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | Select-Object -Unique)
+    return [timespan]::FromMinutes(5)
 }
 
 function Test-InTUIPimDelegatedContext {
@@ -599,6 +592,76 @@ function New-InTUIPimDeactivationRequestBody {
     return $body
 }
 
+function Get-InTUIPimRoleActiveDuration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Role,
+
+        [Parameter()]
+        [datetime]$Now = (Get-Date).ToUniversalTime()
+    )
+
+    if ([string]::IsNullOrWhiteSpace([string]$Role.StartDateTime)) {
+        return $null
+    }
+
+    try {
+        $startDateTime = ([datetime]$Role.StartDateTime).ToUniversalTime()
+    }
+    catch {
+        return $null
+    }
+
+    if ($startDateTime -gt $Now.ToUniversalTime()) {
+        return [timespan]::Zero
+    }
+
+    return ($Now.ToUniversalTime() - $startDateTime)
+}
+
+function Test-InTUIPimRoleCanDeactivate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Role,
+
+        [Parameter()]
+        [timespan]$MinimumAge = (Get-InTUIPimMinimumDeactivationAge),
+
+        [Parameter()]
+        [datetime]$Now = (Get-Date).ToUniversalTime()
+    )
+
+    $activeDuration = Get-InTUIPimRoleActiveDuration -Role $Role -Now $Now
+    return ($null -eq $activeDuration -or $activeDuration -ge $MinimumAge)
+}
+
+function Get-InTUIPimDeactivationMinimumAgeMessage {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Role,
+
+        [Parameter()]
+        [timespan]$MinimumAge = (Get-InTUIPimMinimumDeactivationAge),
+
+        [Parameter()]
+        [datetime]$Now = (Get-Date).ToUniversalTime()
+    )
+
+    $activeDuration = Get-InTUIPimRoleActiveDuration -Role $Role -Now $Now
+    if ($null -eq $activeDuration -or $activeDuration -ge $MinimumAge) {
+        return $null
+    }
+
+    $remaining = $MinimumAge - $activeDuration
+    $remainingSeconds = [Math]::Max(1, [int][Math]::Ceiling($remaining.TotalSeconds))
+    $remainingMinutes = [Math]::Ceiling($remainingSeconds / 60)
+
+    return "PIM role was activated less than 5 minutes ago. Wait about $remainingMinutes minute(s), then try deactivating again."
+}
+
 function Invoke-InTUIPimRoleActivation {
     [CmdletBinding()]
     param(
@@ -685,6 +748,26 @@ function Invoke-InTUIPimRoleDeactivation {
     $redactedReason = ConvertTo-InTUIPimRedactedReason -Reason $Reason
 
     foreach ($role in @($Roles)) {
+        $minimumAgeMessage = Get-InTUIPimDeactivationMinimumAgeMessage -Role $role
+        if ($minimumAgeMessage) {
+            Write-InTUILog -Level 'WARN' -Message 'PIM deactivation skipped because role was activated too recently' -Context @{
+                RoleName         = $role.DisplayName
+                RoleDefinitionId = $role.RoleDefinitionId
+                DirectoryScopeId = $role.DirectoryScopeId
+                TargetScheduleId = $role.Id
+                Error            = $minimumAgeMessage
+            }
+            $results.Add([pscustomobject]@{
+                Role        = $role
+                RoleName    = $role.DisplayName
+                Status      = 'Blocked'
+                RequestId   = $null
+                Error       = $minimumAgeMessage
+                RawResponse = $null
+            })
+            continue
+        }
+
         $body = New-InTUIPimDeactivationRequestBody -Role $role -Reason $Reason
         Write-InTUILog -Message 'PIM deactivation requested' -Context @{
             RoleName         = $role.DisplayName

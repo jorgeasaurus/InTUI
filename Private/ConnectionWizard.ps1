@@ -109,6 +109,7 @@
 
             $tenantId = Read-InTUITextInput -Message "[blue]Tenant ID or domain[/] [grey](optional, press Enter to skip)[/]"
             if ($tenantId) { $params['TenantId'] = $tenantId }
+            $params['UseBrowserAuth'] = $true
         }
 
         'Device Code (Headless)' {

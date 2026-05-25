@@ -13,6 +13,7 @@ Describe 'PIM Role Activation Helpers' {
         $script:TenantId = 'tenant-id'
         $script:CloudEnvironment = 'Global'
         $script:UseDeviceCode = $false
+        $script:UseBrowserAuth = $false
     }
 
     It 'Should return PIM connection scopes without duplicates' {
@@ -22,6 +23,16 @@ Describe 'PIM Role Activation Helpers' {
         $scopes | Should -Contain 'RoleAssignmentSchedule.ReadWrite.Directory'
         $scopes | Should -Contain 'RoleManagement.Read.Directory'
         $scopes.Count | Should -Be (($scopes | Select-Object -Unique).Count)
+    }
+
+    It 'Should return explicit PIM permission scopes' {
+        $scopes = Get-InTUIPimPermissionScopes
+
+        $scopes | Should -Be @(
+            'RoleEligibilitySchedule.Read.Directory',
+            'RoleAssignmentSchedule.ReadWrite.Directory',
+            'RoleManagement.Read.Directory'
+        )
     }
 
     It 'Should convert integer hours to Graph duration format' {
@@ -255,20 +266,51 @@ Describe 'PIM Role Activation Helpers' {
         }
     }
 
-    It 'Should add delegated Intune read scopes to the PIM reauth scope set' {
-        $scopes = Get-InTUIPimReauthScopes -Scopes @('User.Read.All', 'RoleManagement.Read.Directory')
+    It 'Should preserve baseline action scopes during post-role-change refresh' {
+        $scopes = Get-InTUIPimPostRoleChangeRefreshScopes
 
-        $scopes | Should -Contain 'DeviceManagementManagedDevices.Read.All'
+        $scopes | Should -Contain 'DeviceManagementManagedDevices.ReadWrite.All'
+        $scopes | Should -Contain 'DeviceManagementManagedDevices.PrivilegedOperations.All'
+        $scopes | Should -Contain 'DeviceManagementApps.ReadWrite.All'
         $scopes | Should -Contain 'DeviceManagementConfiguration.Read.All'
-        $scopes | Should -Contain 'DeviceManagementApps.Read.All'
+        $scopes | Should -Contain 'RoleEligibilitySchedule.Read.Directory'
+        $scopes | Should -Contain 'RoleAssignmentSchedule.ReadWrite.Directory'
         $scopes | Should -Contain 'RoleManagement.Read.Directory'
         $scopes | Should -Contain 'User.Read.All'
+        $scopes | Should -Not -Contain 'Synthetic.Scope.1'
+        $scopes.Count | Should -Be (($scopes | Select-Object -Unique).Count)
     }
 
-    It 'Should skip post-activation reauth when no roles are activated' {
+    It 'Should reuse PIM connection scopes for post-role-change refresh' {
+        Get-InTUIPimPostRoleChangeRefreshScopes | Should -Be (Get-InTUIPimConnectionScopes)
+    }
+
+    It 'Should request baseline and PIM scopes when reconnecting for PIM permissions' {
+        $script:TenantId = 'tenant-id'
+        $script:CloudEnvironment = 'Global'
+        $script:UseDeviceCode = $false
+        $script:UseBrowserAuth = $true
+        Mock Reconnect-InTUIGraph { return $true }
+
+        Connect-InTUIPimPermissions
+
+        Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $TenantId -eq 'tenant-id' -and
+            $Environment -eq 'Global' -and
+            $UseBrowserAuth -and
+            @($Scopes).Count -eq (Get-InTUIPimConnectionScopes).Count -and
+            $Scopes -contains 'DeviceManagementManagedDevices.ReadWrite.All' -and
+            $Scopes -contains 'DeviceManagementManagedDevices.PrivilegedOperations.All' -and
+            $Scopes -contains 'RoleEligibilitySchedule.Read.Directory' -and
+            $Scopes -contains 'RoleAssignmentSchedule.ReadWrite.Directory' -and
+            $Scopes -contains 'RoleManagement.Read.Directory'
+        }
+    }
+
+    It 'Should skip post-role-change reauth when no roles completed the requested status' {
         Mock Show-InTUILoading { throw 'reauth should not run' }
 
-        $result = Complete-InTUIPimActivationReauth -Results @(
+        $result = Complete-InTUIPimRoleChangeReauth -CompletedStatus Activated -Results @(
             [pscustomobject]@{ RoleName = 'Global Reader'; Status = 'PendingApproval' }
         )
 
@@ -276,19 +318,17 @@ Describe 'PIM Role Activation Helpers' {
     }
 
     It 'Should reauthenticate after successful PIM activation' {
-        Mock Get-MgContext {
-            return [pscustomobject]@{
-                Scopes = @('User.Read.All', 'RoleManagement.Read.Directory')
-            }
-        }
+        $script:UseBrowserAuth = $true
+        Mock Get-MgContext { throw 'current context scopes should not be read for PIM reauth' }
         Mock Show-InTUILoading {
             & $ScriptBlock
         } -ParameterFilter {
             $Title -eq '[red]Refreshing Graph token after PIM activation...[/]'
         }
         Mock Reconnect-InTUIGraph { return $true }
+        Mock Show-InTUIInfo {}
 
-        $result = Complete-InTUIPimActivationReauth -Results @(
+        $result = Complete-InTUIPimRoleChangeReauth -CompletedStatus Activated -Results @(
             [pscustomobject]@{ RoleName = 'Global Reader'; Status = 'Activated' }
             [pscustomobject]@{ RoleName = 'Intune Administrator'; Status = 'PendingApproval' }
         )
@@ -296,12 +336,87 @@ Describe 'PIM Role Activation Helpers' {
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
             $UseDeviceCode -eq $false -and
-            @($Scopes).Count -ge 5 -and
+            $BrowserAuthOptions.SuccessPurpose -eq 'PimActivation' -and
+            @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
             $Scopes -contains 'User.Read.All' -and
             $Scopes -contains 'RoleManagement.Read.Directory' -and
-            $Scopes -contains 'DeviceManagementManagedDevices.Read.All' -and
+            $Scopes -contains 'RoleAssignmentSchedule.ReadWrite.Directory' -and
+            $Scopes -contains 'DeviceManagementManagedDevices.ReadWrite.All' -and
+            $Scopes -contains 'DeviceManagementManagedDevices.PrivilegedOperations.All' -and
             $Scopes -contains 'DeviceManagementConfiguration.Read.All' -and
-            $Scopes -contains 'DeviceManagementApps.Read.All'
+            $Scopes -contains 'DeviceManagementApps.ReadWrite.All'
+        }
+    }
+
+    It 'Should reauthenticate after successful PIM deactivation' {
+        $script:UseBrowserAuth = $true
+        Mock Get-MgContext { throw 'current context scopes should not be read for PIM reauth' }
+        Mock Show-InTUILoading {
+            & $ScriptBlock
+        } -ParameterFilter {
+            $Title -eq '[red]Refreshing Graph token after PIM deactivation...[/]'
+        }
+        Mock Reconnect-InTUIGraph { return $true }
+        Mock Show-InTUIInfo {}
+
+        $result = Complete-InTUIPimRoleChangeReauth -CompletedStatus Deactivated -Results @(
+            [pscustomobject]@{ RoleName = 'Global Reader'; Status = 'Deactivated' }
+            [pscustomobject]@{ RoleName = 'Intune Administrator'; Status = 'Failed' }
+        )
+
+        $result | Should -BeTrue
+        Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $UseDeviceCode -eq $false -and
+            $UseBrowserAuth -and
+            $BrowserAuthOptions.SuccessPurpose -eq 'PimDeactivation' -and
+            @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
+            $Scopes -contains 'User.Read.All' -and
+            $Scopes -contains 'RoleManagement.Read.Directory' -and
+            $Scopes -contains 'DeviceManagementManagedDevices.ReadWrite.All'
+        }
+    }
+
+    It 'Should use the branded browser page for PIM deactivation when no explicit auth mode is set' {
+        $script:UseBrowserAuth = $false
+        $script:UseDeviceCode = $false
+        Mock Get-MgContext { throw 'current context scopes should not be read for PIM reauth' }
+        Mock Show-InTUILoading {
+            & $ScriptBlock
+        }
+        Mock Reconnect-InTUIGraph { return $true }
+        Mock Show-InTUIInfo {}
+
+        $result = Complete-InTUIPimRoleChangeReauth -CompletedStatus Deactivated -Results @(
+            [pscustomobject]@{ RoleName = 'User Administrator'; Status = 'Deactivated' }
+        )
+
+        $result | Should -BeTrue
+        Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $UseBrowserAuth -and
+            -not $UseDeviceCode -and
+            $BrowserAuthOptions.SuccessPurpose -eq 'PimDeactivation'
+        }
+    }
+
+    It 'Should preserve device code mode during PIM role-change reauth' {
+        $script:UseBrowserAuth = $false
+        $script:UseDeviceCode = $true
+        Mock Get-MgContext { throw 'current context scopes should not be read for PIM reauth' }
+        Mock Show-InTUILoading {
+            & $ScriptBlock
+        }
+        Mock Reconnect-InTUIGraph { return $true }
+        Mock Show-InTUIInfo {}
+
+        $result = Complete-InTUIPimRoleChangeReauth -CompletedStatus Activated -Results @(
+            [pscustomobject]@{ RoleName = 'Intune Administrator'; Status = 'Activated' }
+        )
+
+        $result | Should -BeTrue
+        Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
+            $UseDeviceCode -and
+            -not $UseBrowserAuth -and
+            $null -eq $BrowserAuthOptions
         }
     }
 
@@ -619,6 +734,28 @@ Describe 'PIM Role Activation Helpers' {
         $body.ContainsKey('justification') | Should -BeFalse
     }
 
+    It 'Should detect roles activated less than five minutes ago' {
+        $now = [datetime]'2026-05-25T12:00:00Z'
+        $role = [pscustomobject]@{
+            DisplayName   = 'Global Administrator'
+            StartDateTime = $now.AddMinutes(-3).ToString('o')
+        }
+
+        Test-InTUIPimRoleCanDeactivate -Role $role -Now $now | Should -BeFalse
+        Get-InTUIPimDeactivationMinimumAgeMessage -Role $role -Now $now | Should -Match 'less than 5 minutes'
+    }
+
+    It 'Should allow roles activated at least five minutes ago' {
+        $now = [datetime]'2026-05-25T12:00:00Z'
+        $role = [pscustomobject]@{
+            DisplayName   = 'Global Administrator'
+            StartDateTime = $now.AddMinutes(-5).ToString('o')
+        }
+
+        Test-InTUIPimRoleCanDeactivate -Role $role -Now $now | Should -BeTrue
+        Get-InTUIPimDeactivationMinimumAgeMessage -Role $role -Now $now | Should -BeNullOrEmpty
+    }
+
     It 'Should throw when building a deactivation body without a principal id' {
         $role = [pscustomobject]@{
             Id               = 'assignment-1'
@@ -707,6 +844,26 @@ Describe 'PIM Role Activation Helpers' {
         $results[1].RequestId | Should -Be 'request-2'
     }
 
+    It 'Should block deactivation requests for roles activated less than five minutes ago' {
+        $role = [pscustomobject]@{
+            Id               = 'assignment-1'
+            DisplayName      = 'Global Administrator'
+            PrincipalId      = 'user-1'
+            RoleDefinitionId = 'role-1'
+            DirectoryScopeId = '/'
+            AppScopeId       = $null
+            StartDateTime    = (Get-Date).ToUniversalTime().AddMinutes(-2).ToString('o')
+        }
+        Mock Invoke-InTUIGraphRequest { throw 'Graph should not be called for too-recent deactivation' }
+
+        $results = Invoke-InTUIPimRoleDeactivation -Roles @($role) -Reason ''
+
+        $results | Should -HaveCount 1
+        $results[0].Status | Should -Be 'Blocked'
+        $results[0].Error | Should -Match 'less than 5 minutes'
+        Should -Invoke Invoke-InTUIGraphRequest -Times 0 -Exactly
+    }
+
     It 'Should mark deactivation results when active role disappears' {
         $result = [pscustomobject]@{
             Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
@@ -716,5 +873,27 @@ Describe 'PIM Role Activation Helpers' {
         Update-InTUIPimDeactivationResultsFromActiveRoles -Results @($result) -ActiveRoles @()
 
         $result.Status | Should -Be 'Deactivated'
+    }
+
+    It 'Should ignore null active role refresh rows when marking deactivation results' {
+        $result = [pscustomobject]@{
+            Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
+            Status = 'Provisioned'
+        }
+
+        Update-InTUIPimDeactivationResultsFromActiveRoles -Results @($result) -ActiveRoles @($null)
+
+        $result.Status | Should -Be 'Deactivated'
+    }
+
+    It 'Should ignore malformed active role refresh rows when marking activation results' {
+        $result = [pscustomobject]@{
+            Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
+            Status = 'Granted'
+        }
+
+        Update-InTUIPimActivationResultsFromActiveRoles -Results @($result) -ActiveRoles @($null, [pscustomobject]@{ DisplayName = 'Missing role id' })
+
+        $result.Status | Should -Be 'Granted'
     }
 }

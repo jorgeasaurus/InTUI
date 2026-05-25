@@ -144,15 +144,9 @@ function Show-InTUIPimRoleActivation {
     }
     Update-InTUIPimActivationResultsFromActiveRoles -Results $results -ActiveRoles $refreshedActive
 
-    $hasActivatedResults = @($results | Where-Object { $_.Status -eq 'Activated' }).Count -gt 0
-    if ($hasActivatedResults) {
-        if (Complete-InTUIPimActivationReauth -Results $results) {
-            Show-InTUIInfo 'Refreshed Microsoft Graph authentication after successful PIM activation.'
-        }
-        else {
-            Show-InTUIWarning 'PIM activation succeeded, but Graph token refresh failed. Reconnect manually if Intune access still shows stale authorization.'
-        }
-    }
+    Complete-InTUIPimRoleChangeReauth `
+        -Results $results `
+        -CompletedStatus Activated | Out-Null
 
     Show-InTUIPimActivationResults -Results $results
     Read-InTUIKey
@@ -204,6 +198,15 @@ function Show-InTUIPimRoleDeactivation {
         return
     }
 
+    $rolesTooRecent = @($selectedRoles | Where-Object { -not (Test-InTUIPimRoleCanDeactivate -Role $_) })
+    if ($rolesTooRecent.Count -gt 0) {
+        Show-InTUIWarning 'Some selected PIM roles were activated less than 5 minutes ago and cannot be deactivated yet.'
+        foreach ($role in $rolesTooRecent) {
+            $message = Get-InTUIPimDeactivationMinimumAgeMessage -Role $role
+            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $role.DisplayName): $(ConvertTo-InTUISafeMarkup -Text $message)[/]"
+        }
+    }
+
     $reason = Read-InTUIPimOptionalReasonInput
     if (-not (Confirm-InTUIPimDeactivation -Roles $selectedRoles -Reason $reason)) {
         return
@@ -218,6 +221,10 @@ function Show-InTUIPimRoleDeactivation {
         @(Get-InTUIPimActiveDirectoryRole)
     }
     Update-InTUIPimDeactivationResultsFromActiveRoles -Results $results -ActiveRoles $refreshedActive
+
+    Complete-InTUIPimRoleChangeReauth `
+        -Results $results `
+        -CompletedStatus Deactivated | Out-Null
 
     Show-InTUIPimActivationResults -Title 'PIM Deactivation Results' -Results $results
     Read-InTUIKey
@@ -272,7 +279,7 @@ function Connect-InTUIPimPermissions {
     $tenantId = $script:TenantId
     $environment = if ($script:CloudEnvironment) { $script:CloudEnvironment } else { 'Global' }
 
-    Reconnect-InTUIGraph -TenantId $tenantId -Environment $environment -Scopes (Get-InTUIPimConnectionScopes) -UseDeviceCode:$script:UseDeviceCode
+    Reconnect-InTUIGraph -TenantId $tenantId -Environment $environment -Scopes (Get-InTUIPimConnectionScopes) -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$script:UseBrowserAuth
 }
 
 function Get-InTUIPimRoleChoiceLabel {
@@ -382,30 +389,78 @@ function Get-InTUIPimActiveRoleSummary {
     return "[grey]Active now:[/]`n$($roleLabels -join "`n")"
 }
 
-function Complete-InTUIPimActivationReauth {
+function Get-InTUIPimRoleChangeReauthConfig {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Activated', 'Deactivated')]
+        [string]$CompletedStatus
+    )
+
+    $configs = @{
+        Activated = [pscustomobject]@{
+            BrowserSuccessPurpose = 'PimActivation'
+            LoadingTitle          = '[red]Refreshing Graph token after PIM activation...[/]'
+            SuccessMessage        = 'Refreshed Microsoft Graph authentication after successful PIM activation.'
+            FailureMessage        = 'PIM activation succeeded, but Graph token refresh failed. Reconnect manually if Intune access still shows stale authorization.'
+        }
+        Deactivated = [pscustomobject]@{
+            BrowserSuccessPurpose = 'PimDeactivation'
+            LoadingTitle          = '[red]Refreshing Graph token after PIM deactivation...[/]'
+            SuccessMessage        = 'Refreshed Microsoft Graph authentication after successful PIM deactivation.'
+            FailureMessage        = 'PIM deactivation succeeded, but Graph token refresh failed. Reconnect manually if authorization still shows stale privileges.'
+        }
+    }
+
+    return $configs[$CompletedStatus]
+}
+
+function Complete-InTUIPimRoleChangeReauth {
     [CmdletBinding()]
     param(
         [Parameter()]
-        [object[]]$Results = @()
+        [object[]]$Results = @(),
+
+        [Parameter(Mandatory)]
+        [ValidateSet('Activated', 'Deactivated')]
+        [string]$CompletedStatus
     )
 
-    $activatedResults = @($Results | Where-Object { $_.Status -eq 'Activated' })
-    if ($activatedResults.Count -eq 0) {
+    $completedResults = @($Results | Where-Object { $_.Status -eq $CompletedStatus })
+    if ($completedResults.Count -eq 0) {
         return $false
     }
+    $config = Get-InTUIPimRoleChangeReauthConfig -CompletedStatus $CompletedStatus
+    Assert-InTUIBrowserAuthPurpose -Purpose $config.BrowserSuccessPurpose
 
-    $roleNames = @($activatedResults | ForEach-Object { $_.RoleName } | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-    Write-InTUILog -Message 'Refreshing Graph token after PIM activation' -Context @{
-        ActivatedCount = $activatedResults.Count
+    $roleNames = @($completedResults | ForEach-Object { $_.RoleName } | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    Write-InTUILog -Message 'Refreshing Graph token after PIM role change' -Context @{
+        CompletedStatus = $CompletedStatus
+        CompletedCount  = $completedResults.Count
         Roles          = ($roleNames -join ',')
     }
 
-    $context = Get-MgContext -ErrorAction SilentlyContinue
-    $reauthScopes = Get-InTUIPimReauthScopes -Scopes $context.Scopes
+    $reauthScopes = Get-InTUIPimPostRoleChangeRefreshScopes
+    $useBrowserAuth = -not $script:UseDeviceCode
+    $browserAuthOptions = if ($useBrowserAuth) {
+        New-InTUIBrowserAuthOptions -SuccessPurpose $config.BrowserSuccessPurpose
+    }
+    else {
+        $null
+    }
 
-    return (Show-InTUILoading -Title "[red]Refreshing Graph token after PIM activation...[/]" -ScriptBlock {
-        Reconnect-InTUIGraph -Scopes $reauthScopes -UseDeviceCode:$script:UseDeviceCode
-    })
+    $refreshed = Show-InTUILoading -Title $config.LoadingTitle -ScriptBlock {
+        Reconnect-InTUIGraph -Scopes $reauthScopes -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$useBrowserAuth -BrowserAuthOptions $browserAuthOptions
+    }
+
+    if ($refreshed) {
+        Show-InTUIInfo $config.SuccessMessage
+    }
+    else {
+        Show-InTUIWarning $config.FailureMessage
+    }
+
+    return $refreshed
 }
 
 function Resolve-InTUIPimSelectedRole {
@@ -546,7 +601,7 @@ function Update-InTUIPimActivationResultsFromActiveRoles {
     )
 
     $activeKeys = @{}
-    foreach ($role in @($ActiveRoles)) {
+    foreach ($role in @($ActiveRoles | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.RoleDefinitionId) })) {
         $activeKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
     }
 
@@ -572,7 +627,7 @@ function Update-InTUIPimDeactivationResultsFromActiveRoles {
     )
 
     $activeKeys = @{}
-    foreach ($role in @($ActiveRoles)) {
+    foreach ($role in @($ActiveRoles | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.RoleDefinitionId) })) {
         $activeKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
     }
 
@@ -620,6 +675,6 @@ function Show-InTUIPimPermissionWarning {
     [CmdletBinding()]
     param()
 
-    $scopes = (Get-InTUIPimRequiredScopes) -join ', '
+    $scopes = (Get-InTUIPimPermissionScopes) -join ', '
     Show-InTUIWarning "PIM role activation requires delegated Graph permissions: $scopes."
 }

@@ -18,6 +18,8 @@ function Connect-InTUI {
         Only used for interactive auth.
     .PARAMETER UseDeviceCode
         Use device code flow for headless/remote terminals.
+    .PARAMETER UseBrowserAuth
+        Use InTUI's WAM-free system browser flow for delegated auth.
     .PARAMETER Interactive
         Launch the interactive connection wizard to choose environment,
         auth method, and enter credentials via TUI menus.
@@ -52,6 +54,9 @@ function Connect-InTUI {
         [switch]$UseDeviceCode,
 
         [Parameter()]
+        [switch]$UseBrowserAuth,
+
+        [Parameter()]
         [switch]$Interactive,
 
         [Parameter()]
@@ -84,6 +89,12 @@ function Connect-InTUI {
         if ($wizardResult.ClientId) { $ClientId = $wizardResult.ClientId }
         if ($wizardResult.ClientSecret) { $ClientSecret = $wizardResult.ClientSecret }
         if ($wizardResult.UseDeviceCode) { $UseDeviceCode = [switch]$true }
+        if ($wizardResult.UseBrowserAuth) { $UseBrowserAuth = [switch]$true }
+    }
+
+    $useClientCredential = $ClientId -and $ClientSecret -and $TenantId
+    if (-not $useClientCredential -and -not $UseDeviceCode -and -not $UseBrowserAuth) {
+        $UseBrowserAuth = [switch]$true
     }
 
     $params = @{ Environment = $Environment }
@@ -92,13 +103,15 @@ function Connect-InTUI {
     if ($ClientSecret) { $params['ClientSecret'] = $ClientSecret }
     if ($Scopes) { $params['Scopes'] = $Scopes }
     if ($UseDeviceCode) { $params['UseDeviceCode'] = $true }
+    if ($UseBrowserAuth) { $params['UseBrowserAuth'] = $true }
 
     Clear-Host
     Show-InTUIHeader
 
     $envLabel = $script:CloudEnvironments[$Environment].Label
-    $authMode = if ($ClientId -and $ClientSecret) { 'Service Principal' }
+    $authMode = if ($useClientCredential) { 'Service Principal' }
                 elseif ($UseDeviceCode) { 'Device Code' }
+                elseif ($UseBrowserAuth) { 'Browser' }
                 else { 'Interactive' }
     Write-InTUILog -Message "Initiating connection" -Context @{ Environment = $Environment; TenantId = $TenantId; AuthMode = $authMode }
 

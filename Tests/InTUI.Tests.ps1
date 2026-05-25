@@ -1837,6 +1837,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
         Connect-InTUIGraph -Environment 'USGov'
         $script:CapturedMgEnv | Should -Be 'USGov'
     }
+
 }
 
 Describe 'Show-InTUIGraphScopes' {
@@ -1916,6 +1917,7 @@ Describe 'Start-InTUI Session Menu' {
         $startSource | Should -Match "'Current Graph Scopes'"
         $startSource | Should -Match 'Show-InTUIGraphScopes'
     }
+
 }
 
 Describe 'Get-InTUIPagedResults Query Building' {
