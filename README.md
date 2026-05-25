@@ -14,6 +14,23 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
   <img src="Media/Intui.png" alt="InTUI Screenshot" width="700">
 </p>
 
+## Screenshots
+
+<p align="center">
+  <img src="Media/Auth.png" alt="InTUI branded browser authentication page" width="420">
+</p>
+
+<p align="center">
+  <img src="Media/PIMActFlow.png" alt="InTUI PIM activation flow" width="520">
+</p>
+
+<p align="center">
+  <img src="Media/PIMAct.png" alt="InTUI PIM activation confirmation page" width="520">
+</p>
+
+<p align="center">
+  <img src="Media/PIMDeact.png" alt="InTUI PIM deactivation confirmation page" width="520">
+</p>
 
 ## Features
 
@@ -26,7 +43,7 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
 - **Compliance Policies** - Browse compliance policies by platform, view assignments, per-setting status, and device compliance states
 - **Scripts & Remediations** - Browse PowerShell scripts and proactive remediations, view assignments, device run states, and script content
 - **Enrollment** - View Autopilot devices and deployment profiles, enrollment configurations (ESP), Apple Push Certificate status, and Apple DEP/ABM token management
-- **Security** - Browse security baselines, endpoint protection policies, lookup BitLocker recovery keys, and Defender overview dashboard
+- **Security** - Browse security baselines, endpoint protection policies, lookup BitLocker recovery keys, view Defender overview, and activate/deactivate eligible Entra ID PIM roles
 - **Conditional Access** - Browse CA policies (read-only), view named locations, and filter sign-in logs
 - **Reports** - Stale device reports, app install failure summaries, license utilization, compliance trend charts, and enrollment trend charts
 - **What's Applied** - Unified view of all policies, profiles, and apps targeting a specific device or user
@@ -92,6 +109,9 @@ intui
 # Device code flow (headless/remote terminals)
 Connect-InTUI -UseDeviceCode
 
+# WAM-free browser auth (default delegated auth path)
+Connect-InTUI -UseBrowserAuth
+
 # Interactive connection wizard
 Connect-InTUI -Interactive
 ```
@@ -100,8 +120,11 @@ Connect-InTUI -Interactive
 
 InTUI supports both delegated user sessions and app-only service principal sessions.
 
-- **Delegated user session** - Browser or device-code sign-in through `Connect-MgGraph`. This is the mode used by the interactive connection wizard.
+- **Delegated user session** - WAM-free system browser auth by default, or device-code auth for headless/remote terminals.
 - **Service principal session** - App registration with `TenantId`, `ClientId`, and `ClientSecret`.
+- **Clouds** - Global/GCC, GCC High, DoD, and China endpoints are supported through the `-Environment` parameter.
+
+For browser auth, InTUI uses its own PKCE loopback flow and then hands the acquired access token to `Connect-MgGraph -AccessToken`. This avoids WAM-dependent interactive auth while preserving Microsoft Graph SDK request handling.
 
 ### Known Intune Authorization Issue
 
@@ -115,8 +138,8 @@ This has been most visible after moving an admin account from permanent director
 
 ### What To Try
 
-1. Reconnect after PIM activation so a fresh delegated token is acquired.
-2. Wait a few minutes after PIM activation and reconnect again.
+1. Use InTUI's PIM activation/deactivation views so the app can refresh the delegated browser token after the role change.
+2. Wait a few minutes after PIM activation and reconnect again if Intune-backed calls still return stale authorization errors.
 3. Recheck enterprise app consent for the delegated Graph client if the problem persists.
 4. Use a service principal / app registration for automation or as a workaround when delegated Intune calls remain blocked.
 
@@ -138,6 +161,8 @@ InTUI/
 │   ├── AnsiGradient.ps1      # Per-character RGB gradient interpolation
 │   ├── AnsiWidth.ps1         # Console width detection
 │   ├── AnsiCapability.ps1    # Arrow key and true color detection
+│   ├── BrowserAuth.ps1       # WAM-free browser auth using OAuth PKCE
+│   ├── BrowserAuthPages.ps1  # Branded browser auth completion pages
 │   ├── RenderAccordionBox.ps1# Accordion section box renderer
 │   ├── RenderMenuBox.ps1     # Unicode-bordered menu box renderer
 │   ├── RenderPanel.ps1       # Content panel with gradient borders
@@ -153,6 +178,7 @@ InTUI/
 │   ├── GraphHelpers.ps1      # Graph API connection, pagination, requests
 │   ├── ConnectionWizard.ps1  # Interactive connection flow with env/auth selection
 │   ├── Logging.ps1           # Logging system
+│   ├── PimRoleActivation.ps1 # Entra ID PIM role helpers
 │   ├── Configuration.ps1     # Configuration management
 │   ├── TenantProfiles.ps1    # Multi-tenant profile switching
 │   ├── BulkOperations.ps1    # Bulk device actions and CSV export
@@ -178,6 +204,7 @@ InTUI/
     ├── Scripts.ps1                # PowerShell scripts and remediations
     ├── Enrollment.ps1             # Autopilot, ESP, and DEP/ABM tokens
     ├── Security.ps1               # Security baselines and Defender
+    ├── PimRoleActivation.ps1      # Entra ID PIM activation/deactivation
     ├── ConditionalAccess.ps1      # CA policies, locations, sign-in logs
     ├── Reports.ps1                # Reports and trend charts
     └── WhatsApplied.ps1           # Unified policy/app view per device or user
@@ -185,10 +212,11 @@ InTUI/
 
 ## Graph API Design
 
-InTUI exclusively uses:
+InTUI uses:
 
 - **`Microsoft.Graph.Authentication`** for connection and token management
 - **`Invoke-MgGraphRequest`** for all API calls
+- **OAuth 2.0 PKCE** for InTUI's WAM-free delegated browser sign-in flow
 
 No other Microsoft.Graph sub-modules are required. This keeps the dependency footprint minimal and gives full control over API calls including beta endpoint access.
 
@@ -204,6 +232,9 @@ No other Microsoft.Graph sub-modules are required. This keeps the dependency foo
 | `GroupMember.Read.All` | Group membership enumeration |
 | `Directory.Read.All` | License and directory details |
 | `AuditLog.Read.All` | Sign-in logs and audit events |
+| `RoleEligibilitySchedule.Read.Directory` | PIM eligible role discovery |
+| `RoleAssignmentSchedule.ReadWrite.Directory` | PIM activation and deactivation requests |
+| `RoleManagement.Read.Directory` | PIM role metadata and active assignment status |
 
 ## Device Actions
 
