@@ -105,12 +105,12 @@ function Connect-InTUI {
     Show-InTUIHeader
 
     $envLabel = $script:CloudEnvironments[$Environment].Label
-    $authMode = if ($useClientCredential) { 'Service Principal' }
-                elseif ($UseDeviceCode) { 'Device Code' }
-                else { 'Browser' }
-    Write-InTUILog -Message "Initiating connection" -Context @{ Environment = $Environment; TenantId = $TenantId; AuthMode = $authMode }
+    $authModeLabel = if ($useClientCredential) { 'Service Principal' }
+                     elseif ($UseDeviceCode) { 'Device Code' }
+                     else { 'Browser' }
+    Write-InTUILog -Message "Initiating connection" -Context @{ Environment = $Environment; TenantId = $TenantId; AuthMode = $authModeLabel }
 
-    $result = Show-InTUILoading -Title "[blue]Connecting to Microsoft Graph ($envLabel - $authMode)...[/]" -ScriptBlock {
+    $result = Show-InTUILoading -Title "[blue]Connecting to Microsoft Graph ($envLabel - $authModeLabel)...[/]" -ScriptBlock {
         Connect-InTUIGraph @params
     }
 

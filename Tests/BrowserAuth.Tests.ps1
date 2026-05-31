@@ -35,8 +35,8 @@ Describe 'Browser Auth Helpers' {
         $script:CapturedBrowserEnvironment = $null
         $script:CapturedBrowserTenant = $null
         $script:CapturedBrowserClientId = $null
-        $script:CapturedBrowserSuccessPurpose = $null
-        $script:CapturedBrowserErrorPurpose = $null
+        $script:CapturedBrowserSuccessContent = $null
+        $script:CapturedBrowserErrorContent = $null
     }
 
     It 'Should have UseBrowserAuth parameter' {
@@ -47,13 +47,13 @@ Describe 'Browser Auth Helpers' {
     It 'Should route delegated auth through the custom browser auth helper by default' {
         Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called directly for browser auth' }
         Mock Connect-InTUIBrowserGraph {
-            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessContent, $ErrorContent)
             $script:CapturedBrowserScopes = $Scopes
             $script:CapturedBrowserEnvironment = $EnvironmentConfig.MgEnvironment
             $script:CapturedBrowserTenant = $TenantId
             $script:CapturedBrowserClientId = $ClientId
-            $script:CapturedBrowserSuccessPurpose = $SuccessPurpose
-            $script:CapturedBrowserErrorPurpose = $ErrorPurpose
+            $script:CapturedBrowserSuccessContent = $SuccessContent
+            $script:CapturedBrowserErrorContent = $ErrorContent
         }
         Mock Get-MgContext { return @{ TenantId = 'tenant-id'; Account = 'admin@contoso.com' } }
 
@@ -65,8 +65,8 @@ Describe 'Browser Auth Helpers' {
         $script:CapturedBrowserEnvironment | Should -Be 'Global'
         $script:CapturedBrowserTenant | Should -Be 'tenant-id'
         $script:CapturedBrowserClientId | Should -Be 'client-id'
-        $script:CapturedBrowserSuccessPurpose | Should -Be 'Authentication'
-        $script:CapturedBrowserErrorPurpose | Should -Be 'Authentication'
+        $script:CapturedBrowserSuccessContent | Should -BeNullOrEmpty
+        $script:CapturedBrowserErrorContent | Should -BeNullOrEmpty
     }
 
     It 'Should reject conflicting delegated auth modes' {
@@ -163,8 +163,12 @@ Describe 'Browser Auth Helpers' {
         $errorHtml | Should -Match '██╗███╗   ██╗████████╗██╗   ██╗██╗'
     }
 
-    It 'Should render a separate browser page for successful PIM activation' {
-        $successHtml = Get-InTUIBrowserAuthHtml -Type Success -Purpose PimActivation
+    It 'Should render supplied browser auth success content' {
+        $content = New-InTUIBrowserAuthPageContent `
+            -Title 'PIM Activation Successful - InTUI' `
+            -Heading 'PIM Activation Successful' `
+            -Message 'Your elevated session was refreshed.'
+        $successHtml = Get-InTUIBrowserAuthHtml -Type Success -Content $content
 
         $successHtml | Should -Match 'PIM Activation Successful - InTUI'
         $successHtml | Should -Match 'PIM Activation Successful'
@@ -172,8 +176,12 @@ Describe 'Browser Auth Helpers' {
         $successHtml | Should -Not -Match 'Authentication Successful'
     }
 
-    It 'Should render a separate browser page for successful PIM deactivation' {
-        $successHtml = Get-InTUIBrowserAuthHtml -Type Success -Purpose PimDeactivation
+    It 'Should render different supplied browser auth success content' {
+        $content = New-InTUIBrowserAuthPageContent `
+            -Title 'PIM Deactivation Successful - InTUI' `
+            -Heading 'PIM Deactivation Successful' `
+            -Message 'Your reduced-privilege session was refreshed.'
+        $successHtml = Get-InTUIBrowserAuthHtml -Type Success -Content $content
 
         $successHtml | Should -Match 'PIM Deactivation Successful - InTUI'
         $successHtml | Should -Match 'PIM Deactivation Successful'
@@ -181,17 +189,34 @@ Describe 'Browser Auth Helpers' {
         $successHtml | Should -Not -Match 'PIM Activation Successful'
     }
 
-    It 'Should resolve browser auth page intent from explicit purpose parameters' {
-        $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessPurpose PimDeactivation
-        $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -ErrorPurpose Authentication
+    It 'Should resolve browser auth page content from explicit content parameters' {
+        $successContent = New-InTUIBrowserAuthPageContent `
+            -Title 'Custom Success - InTUI' `
+            -Heading 'Custom Success' `
+            -Message 'Done.'
+        $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessContent $successContent
+        $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error
 
-        $successHtml | Should -Match 'PIM Deactivation Successful'
+        $successHtml | Should -Match 'Custom Success'
         $errorHtml | Should -Match 'Authentication Failed'
     }
 
-    It 'Should reject invalid browser auth purpose parameters' {
-        { Resolve-InTUIBrowserAuthHtml -Type Success -SuccessPurpose TypoPurpose } |
-            Should -Throw '*Invalid browser auth purpose*'
+    It 'Should reject incomplete browser auth page content' {
+        { Resolve-InTUIBrowserAuthHtml -Type Success -SuccessContent ([pscustomobject]@{ Title = 'Title'; Heading = ''; Message = 'Message' }) } |
+            Should -Throw '*missing Heading*'
+    }
+
+    It 'Should HTML-encode supplied browser auth page content' {
+        $content = New-InTUIBrowserAuthPageContent `
+            -Title 'Custom <Success> - InTUI' `
+            -Heading 'Custom <Success>' `
+            -Message 'Return to InTUI & continue.'
+
+        $successHtml = Get-InTUIBrowserAuthHtml -Type Success -Content $content
+
+        $successHtml | Should -Match 'Custom &lt;Success&gt; - InTUI'
+        $successHtml | Should -Match 'Return to InTUI &amp; continue.'
+        $successHtml | Should -Not -Match '<Success>'
     }
 
     It 'Should connect Graph with the acquired browser access token' {

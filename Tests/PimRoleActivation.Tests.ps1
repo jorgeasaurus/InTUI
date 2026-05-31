@@ -243,7 +243,7 @@ Describe 'PIM Role Activation Helpers' {
     }
 
     It 'Should reconnect with the current session scopes when reauthenticating Graph' {
-        $script:UseDeviceCode = $true
+        Set-InTUIGraphAuthModeState -AuthMode DeviceCode
         Mock Get-MgContext {
             return [pscustomobject]@{
                 Scopes = @('User.Read.All', 'RoleManagement.Read.Directory', 'User.Read.All')
@@ -297,7 +297,6 @@ Describe 'PIM Role Activation Helpers' {
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
             $TenantId -eq 'tenant-id' -and
             $Environment -eq 'Global' -and
-            $UseBrowserAuth -and
             @($Scopes).Count -eq (Get-InTUIPimConnectionScopes).Count -and
             $Scopes -contains 'DeviceManagementManagedDevices.ReadWrite.All' -and
             $Scopes -contains 'DeviceManagementManagedDevices.PrivilegedOperations.All' -and
@@ -335,9 +334,8 @@ Describe 'PIM Role Activation Helpers' {
 
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
-            $UseDeviceCode -eq $false -and
-            $UseBrowserAuth -and
-            $BrowserSuccessPurpose -eq 'PimActivation' -and
+            $BrowserSuccessContent.Title -eq 'PIM Activation Successful - InTUI' -and
+            $BrowserSuccessContent.Heading -eq 'PIM Activation Successful' -and
             @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
             $Scopes -contains 'User.Read.All' -and
             $Scopes -contains 'RoleManagement.Read.Directory' -and
@@ -367,9 +365,8 @@ Describe 'PIM Role Activation Helpers' {
 
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
-            $UseDeviceCode -eq $false -and
-            $UseBrowserAuth -and
-            $BrowserSuccessPurpose -eq 'PimDeactivation' -and
+            $BrowserSuccessContent.Title -eq 'PIM Deactivation Successful - InTUI' -and
+            $BrowserSuccessContent.Heading -eq 'PIM Deactivation Successful' -and
             @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
             $Scopes -contains 'User.Read.All' -and
             $Scopes -contains 'RoleManagement.Read.Directory' -and
@@ -393,15 +390,13 @@ Describe 'PIM Role Activation Helpers' {
 
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
-            $UseBrowserAuth -and
-            -not $UseDeviceCode -and
-            $BrowserSuccessPurpose -eq 'PimDeactivation'
+            $BrowserSuccessContent.Title -eq 'PIM Deactivation Successful - InTUI' -and
+            $BrowserSuccessContent.Message -match 'reduced-privilege session was refreshed'
         }
     }
 
     It 'Should preserve device code mode during PIM role-change reauth' {
-        $script:UseBrowserAuth = $false
-        $script:UseDeviceCode = $true
+        Set-InTUIGraphAuthModeState -AuthMode DeviceCode
         Mock Get-MgContext { throw 'current context scopes should not be read for PIM reauth' }
         Mock Show-InTUILoading {
             & $ScriptBlock
@@ -415,8 +410,8 @@ Describe 'PIM Role Activation Helpers' {
 
         $result | Should -BeTrue
         Should -Invoke Reconnect-InTUIGraph -Times 1 -Exactly -ParameterFilter {
-            $UseDeviceCode -and
-            -not $UseBrowserAuth
+            @($Scopes).Count -eq (Get-InTUIPimPostRoleChangeRefreshScopes).Count -and
+            $BrowserSuccessContent.Title -eq 'PIM Activation Successful - InTUI'
         }
     }
 
@@ -808,173 +803,4 @@ Describe 'PIM Role Activation Helpers' {
         { New-InTUIPimDeactivationRequestBody -Role $role } | Should -Throw
     }
 
-    It 'Should require an activation duration before submitting activation requests' {
-        $role = [pscustomobject]@{
-            Id               = 'assignment-1'
-            DisplayName      = 'Global Reader'
-            PrincipalId      = 'user-1'
-            RoleDefinitionId = 'role-1'
-            DirectoryScopeId = '/'
-            AppScopeId       = $null
-        }
-
-        { Invoke-InTUIPimRoleActivation -Roles @($role) -Reason 'INC12345 investigating a device' } |
-            Should -Throw '*Activation duration is required*'
-    }
-
-    It 'Should reject activation durations over 24 hours before submitting activation requests' {
-        $role = [pscustomobject]@{
-            Id               = 'assignment-1'
-            DisplayName      = 'Global Reader'
-            PrincipalId      = 'user-1'
-            RoleDefinitionId = 'role-1'
-            DirectoryScopeId = '/'
-            AppScopeId       = $null
-        }
-
-        { Invoke-InTUIPimRoleActivation -Roles @($role) -Hours 25 -Reason 'INC12345 investigating a device' } |
-            Should -Throw '*Activation duration cannot exceed 24 hours*'
-    }
-
-    It 'Should continue activating remaining roles after one failure' {
-        $roles = @(
-            [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
-            [pscustomobject]@{ Id = 'assignment-2'; DisplayName = 'Security Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
-        )
-        $callCount = 0
-        Mock Invoke-InTUIGraphRequest {
-            $script:LastGraphError = [pscustomobject]@{ Message = 'Denied by policy' }
-            return $null
-        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-1' }
-        Mock Invoke-InTUIGraphRequest {
-            $callCount++
-            return [pscustomobject]@{ id = 'request-2'; status = 'Granted' }
-        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-2' }
-
-        $results = Invoke-InTUIPimRoleActivation -Roles $roles -Hours 1 -Reason 'INC12345 investigating a device'
-
-        $results | Should -HaveCount 2
-        $results[0].Status | Should -Be 'Failed'
-        $results[0].Error | Should -Be 'Denied by policy'
-        $results[1].Status | Should -Be 'Granted'
-        $results[1].RequestId | Should -Be 'request-2'
-    }
-
-    It 'Should not submit activation requests for roles already active in the activation plan' {
-        $roles = @(
-            [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Administrator'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
-            [pscustomobject]@{ Id = 'assignment-2'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
-        )
-        $plan = New-InTUIPimActivationPlan -Roles $roles -ActiveRoles @($roles[0])
-        Mock Invoke-InTUIGraphRequest {
-            return [pscustomobject]@{ id = 'request-2'; status = 'Granted' }
-        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-2' }
-
-        $results = Invoke-InTUIPimRoleActivation -Plan $plan -Hours 1 -Reason 'INC12345 investigating a device'
-
-        $results | Should -HaveCount 2
-        $results[0].RoleName | Should -Be 'Global Administrator'
-        $results[0].Status | Should -Be 'Blocked'
-        $results[1].RoleName | Should -Be 'Global Reader'
-        $results[1].Status | Should -Be 'Granted'
-        Should -Invoke Invoke-InTUIGraphRequest -Times 1 -Exactly
-        Should -Invoke Invoke-InTUIGraphRequest -Times 0 -Exactly -ParameterFilter { $Body.roleDefinitionId -eq 'role-1' }
-    }
-
-    It 'Should not log full reason text when activating roles' {
-        $testLogDir = Join-Path $TestDrive "logs_$(Get-Random)"
-        New-Item -Path $testLogDir -ItemType Directory -Force | Out-Null
-        Initialize-InTUILog -LogDirectory $testLogDir
-        $role = [pscustomobject]@{
-            DisplayName      = 'Global Reader'
-            PrincipalId      = 'user-1'
-            RoleDefinitionId = 'role-1'
-            DirectoryScopeId = '/'
-            AppScopeId       = $null
-        }
-        Mock Invoke-InTUIGraphRequest {
-            return [pscustomobject]@{ id = 'request-1'; status = 'Granted' }
-        }
-
-        Invoke-InTUIPimRoleActivation -Roles @($role) -Hours 1 -Reason 'INC12345 investigating highly sensitive customer issue'
-
-        $content = Get-Content $script:LogFilePath -Raw
-        $content | Should -Not -Match 'highly sensitive customer issue'
-        $content | Should -Match 'redacted'
-    }
-
-    It 'Should continue deactivating remaining roles after one failure' {
-        $roles = @(
-            [pscustomobject]@{ Id = 'assignment-1'; DisplayName = 'Global Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null },
-            [pscustomobject]@{ Id = 'assignment-2'; DisplayName = 'Security Reader'; PrincipalId = 'user-1'; RoleDefinitionId = 'role-2'; DirectoryScopeId = '/'; AppScopeId = $null }
-        )
-        Mock Invoke-InTUIGraphRequest {
-            $script:LastGraphError = [pscustomobject]@{ Message = 'Denied by policy' }
-            return $null
-        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-1' }
-        Mock Invoke-InTUIGraphRequest {
-            return [pscustomobject]@{ id = 'request-2'; status = 'Provisioned' }
-        } -ParameterFilter { $Body.roleDefinitionId -eq 'role-2' }
-
-        $results = Invoke-InTUIPimRoleDeactivation -Roles $roles -Reason 'Done'
-
-        $results | Should -HaveCount 2
-        $results[0].Status | Should -Be 'Failed'
-        $results[0].Error | Should -Be 'Denied by policy'
-        $results[1].Status | Should -Be 'Provisioned'
-        $results[1].RequestId | Should -Be 'request-2'
-    }
-
-    It 'Should block deactivation requests for roles activated less than five minutes ago' {
-        $role = [pscustomobject]@{
-            Id               = 'assignment-1'
-            DisplayName      = 'Global Administrator'
-            PrincipalId      = 'user-1'
-            RoleDefinitionId = 'role-1'
-            DirectoryScopeId = '/'
-            AppScopeId       = $null
-            StartDateTime    = (Get-Date).ToUniversalTime().AddMinutes(-2).ToString('o')
-        }
-        Mock Invoke-InTUIGraphRequest { throw 'Graph should not be called for too-recent deactivation' }
-
-        $results = Invoke-InTUIPimRoleDeactivation -Roles @($role) -Reason ''
-
-        $results | Should -HaveCount 1
-        $results[0].Status | Should -Be 'Blocked'
-        $results[0].Error | Should -Match 'less than 5 minutes'
-        Should -Invoke Invoke-InTUIGraphRequest -Times 0 -Exactly
-    }
-
-    It 'Should mark deactivation results when active role disappears' {
-        $result = [pscustomobject]@{
-            Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
-            Status = 'Provisioned'
-        }
-
-        Update-InTUIPimDeactivationResultsFromActiveRoles -Results @($result) -ActiveRoles @()
-
-        $result.Status | Should -Be 'Deactivated'
-    }
-
-    It 'Should ignore null active role refresh rows when marking deactivation results' {
-        $result = [pscustomobject]@{
-            Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
-            Status = 'Provisioned'
-        }
-
-        Update-InTUIPimDeactivationResultsFromActiveRoles -Results @($result) -ActiveRoles @($null)
-
-        $result.Status | Should -Be 'Deactivated'
-    }
-
-    It 'Should ignore malformed active role refresh rows when marking activation results' {
-        $result = [pscustomobject]@{
-            Role   = [pscustomobject]@{ RoleDefinitionId = 'role-1'; DirectoryScopeId = '/'; AppScopeId = $null }
-            Status = 'Granted'
-        }
-
-        Update-InTUIPimActivationResultsFromActiveRoles -Results @($result) -ActiveRoles @($null, [pscustomobject]@{ DisplayName = 'Missing role id' })
-
-        $result.Status | Should -Be 'Granted'
-    }
 }

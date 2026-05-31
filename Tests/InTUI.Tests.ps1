@@ -1680,7 +1680,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
 
     It 'Should request BitLocker recovery key scopes by default' {
         Mock Connect-InTUIBrowserGraph {
-            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessContent, $ErrorContent)
             $script:CapturedScopes = $Scopes
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
@@ -1693,7 +1693,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
 
     It 'Should request Autopilot service configuration scope by default' {
         Mock Connect-InTUIBrowserGraph {
-            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessContent, $ErrorContent)
             $script:CapturedScopes = $Scopes
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }
@@ -1814,7 +1814,7 @@ Describe 'Connect-InTUIGraph Parameter Validation' {
     It 'Should default delegated auth to the custom browser helper' {
         Mock Connect-MgGraph { throw 'Connect-MgGraph should not be called for default delegated auth' }
         Mock Connect-InTUIBrowserGraph {
-            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessPurpose, $ErrorPurpose)
+            param($Scopes, $EnvironmentConfig, $TenantId, $ClientId, $SuccessContent, $ErrorContent)
             $script:CapturedBrowserDefaultEnvironment = $EnvironmentConfig.MgEnvironment
         }
         Mock Get-MgContext { return @{ TenantId = 'test'; Account = 'test@test.com' } }

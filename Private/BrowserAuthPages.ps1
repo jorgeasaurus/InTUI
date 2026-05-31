@@ -1,23 +1,45 @@
-function Get-InTUIBrowserAuthPurpose {
-    [CmdletBinding()]
-    param()
-
-    return @('Authentication', 'PimActivation', 'PimDeactivation')
-}
-
-function Assert-InTUIBrowserAuthPurpose {
+function New-InTUIBrowserAuthPageContent {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [string]$Purpose
+        [string]$Title,
+
+        [Parameter(Mandatory)]
+        [string]$Heading,
+
+        [Parameter(Mandatory)]
+        [string]$Message
     )
 
-    if ($Purpose -notin (Get-InTUIBrowserAuthPurpose)) {
-        throw "Invalid browser auth purpose '$Purpose'."
+    [pscustomobject]@{
+        Title   = $Title
+        Heading = $Heading
+        Message = $Message
     }
 }
 
-function Get-InTUIBrowserAuthPageContent {
+function Get-InTUIBrowserAuthDefaultPageContent {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [ValidateSet('Success', 'Error')]
+        [string]$Type
+    )
+
+    if ($Type -eq 'Success') {
+        return New-InTUIBrowserAuthPageContent `
+            -Title 'Authentication Successful - InTUI' `
+            -Heading 'Authentication Successful' `
+            -Message 'You can close this window and return to PowerShell.'
+    }
+
+    return New-InTUIBrowserAuthPageContent `
+        -Title 'Authentication Failed - InTUI' `
+        -Heading 'Authentication Failed' `
+        -Message 'Please close this window and try again.'
+}
+
+function Resolve-InTUIBrowserAuthPageContent {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -25,45 +47,25 @@ function Get-InTUIBrowserAuthPageContent {
         [string]$Type,
 
         [Parameter()]
-        [string]$Purpose = 'Authentication'
+        [object]$Content
     )
 
-    Assert-InTUIBrowserAuthPurpose -Purpose $Purpose
-
-    $defaultError = @{
-        Title   = 'Authentication Failed - InTUI'
-        Heading = 'Authentication Failed'
-        Message = 'Please close this window and try again.'
+    if ($null -eq $Content) {
+        return Get-InTUIBrowserAuthDefaultPageContent -Type $Type
     }
 
-    $pages = @{
-        Authentication = @{
-            Success = @{
-                Title   = 'Authentication Successful - InTUI'
-                Heading = 'Authentication Successful'
-                Message = 'You can close this window and return to PowerShell.'
-            }
-            Error = $defaultError
-        }
-        PimActivation = @{
-            Success = @{
-                Title   = 'PIM Activation Successful - InTUI'
-                Heading = 'PIM Activation Successful'
-                Message = 'Your elevated session was refreshed. You can close this window and return to InTUI.'
-            }
-            Error = $defaultError
-        }
-        PimDeactivation = @{
-            Success = @{
-                Title   = 'PIM Deactivation Successful - InTUI'
-                Heading = 'PIM Deactivation Successful'
-                Message = 'Your reduced-privilege session was refreshed. You can close this window and return to InTUI.'
-            }
-            Error = $defaultError
+    foreach ($propertyName in @('Title', 'Heading', 'Message')) {
+        $propertyValue = $Content.PSObject.Properties[$propertyName]?.Value
+        if ([string]::IsNullOrWhiteSpace([string]$propertyValue)) {
+            throw "Browser auth page content is missing $propertyName."
         }
     }
 
-    return [pscustomobject]$pages[$Purpose][$Type]
+    return [pscustomobject]@{
+        Title   = [string]$Content.Title
+        Heading = [string]$Content.Heading
+        Message = [string]$Content.Message
+    }
 }
 
 function Get-InTUIBrowserAuthHtml {
@@ -74,13 +76,14 @@ function Get-InTUIBrowserAuthHtml {
         [string]$Type,
 
         [Parameter()]
-        [string]$Purpose = 'Authentication'
+        [object]$Content
     )
 
-    Assert-InTUIBrowserAuthPurpose -Purpose $Purpose
-
     $isSuccess = $Type -eq 'Success'
-    $content = Get-InTUIBrowserAuthPageContent -Type $Type -Purpose $Purpose
+    $content = Resolve-InTUIBrowserAuthPageContent -Type $Type -Content $Content
+    $title = [System.Net.WebUtility]::HtmlEncode($content.Title)
+    $heading = [System.Net.WebUtility]::HtmlEncode($content.Heading)
+    $message = [System.Net.WebUtility]::HtmlEncode($content.Message)
     $background = if ($isSuccess) { 'linear-gradient(135deg, #1e66f5 0%, #209fb5 100%)' } else { 'linear-gradient(135deg, #d20f39 0%, #fe640b 100%)' }
     $symbol = if ($isSuccess) { '&#10003;' } else { '&#10005;' }
     $logo = @'
@@ -96,7 +99,7 @@ function Get-InTUIBrowserAuthHtml {
 <html>
 <head>
     <meta charset='UTF-8'>
-    <title>$($content.Title)</title>
+    <title>$title</title>
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: $background; }
         .container { text-align: center; color: white; }
@@ -115,8 +118,8 @@ function Get-InTUIBrowserAuthHtml {
         <pre class='logo'>$logo</pre>
         <p class='tagline'>Intune Terminal User Interface</p>
         <div class='icon'>$symbol</div>
-        <h1>$($content.Heading)</h1>
-        <p>$($content.Message)</p>
+        <h1>$heading</h1>
+        <p>$message</p>
     </div>
 </body>
 </html>

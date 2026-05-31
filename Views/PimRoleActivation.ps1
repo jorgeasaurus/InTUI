@@ -121,16 +121,7 @@ function Show-InTUIPimRoleActivation {
     }
 
     $activationPlan = New-InTUIPimActivationPlan -Roles $selectedRoles -ActiveRoles $activeRoles
-    if ($activationPlan.BlockedResults.Count -gt 0) {
-        Show-InTUIWarning 'Some selected PIM roles are already active and will not be activated again.'
-        foreach ($blockedResult in $activationPlan.BlockedResults) {
-            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $blockedResult.RoleName): $(ConvertTo-InTUISafeMarkup -Text $blockedResult.Error)[/]"
-        }
-    }
-
-    if ($activationPlan.AllowedRoles.Count -eq 0) {
-        Show-InTUIPimActivationResults -Results $activationPlan.BlockedResults
-        Read-InTUIKey
+    if (-not (Show-InTUIPimRoleChangePlanStatus -Operation Activation -Plan $activationPlan)) {
         return
     }
 
@@ -144,26 +135,7 @@ function Show-InTUIPimRoleActivation {
         return
     }
 
-    if (-not (Confirm-InTUIPimActivation -Roles $activationPlan.AllowedRoles -Hours $hours -Reason $reason)) {
-        return
-    }
-
-    $results = Show-InTUILoading -Title "[red]Submitting PIM activation request(s)...[/]" -ScriptBlock {
-        Invoke-InTUIPimRoleActivation -Plan $activationPlan -Hours $hours -Reason $reason
-    }
-
-    Start-Sleep -Seconds 2
-    $refreshedActive = Show-InTUILoading -Title "[red]Refreshing activation status...[/]" -ScriptBlock {
-        @(Get-InTUIPimActiveDirectoryRole)
-    }
-    Update-InTUIPimActivationResultsFromActiveRoles -Results $results -ActiveRoles $refreshedActive
-
-    Complete-InTUIPimRoleChangeReauth `
-        -Results $results `
-        -CompletedStatus Activated | Out-Null
-
-    Show-InTUIPimActivationResults -Results $results
-    Read-InTUIKey
+    Invoke-InTUIPimPlannedRoleChange -Operation Activation -Plan $activationPlan -Hours $hours -Reason $reason | Out-Null
 }
 
 function Show-InTUIPimRoleDeactivation {
@@ -213,40 +185,12 @@ function Show-InTUIPimRoleDeactivation {
     }
 
     $deactivationPlan = New-InTUIPimDeactivationPlan -Roles $selectedRoles
-    if ($deactivationPlan.BlockedResults.Count -gt 0) {
-        Show-InTUIWarning 'Some selected PIM roles were activated less than 5 minutes ago and cannot be deactivated yet.'
-        foreach ($blockedResult in $deactivationPlan.BlockedResults) {
-            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $blockedResult.RoleName): $(ConvertTo-InTUISafeMarkup -Text $blockedResult.Error)[/]"
-        }
-    }
-
-    if ($deactivationPlan.AllowedRoles.Count -eq 0) {
-        Show-InTUIPimActivationResults -Title 'PIM Deactivation Results' -Results $deactivationPlan.BlockedResults
-        Read-InTUIKey
+    if (-not (Show-InTUIPimRoleChangePlanStatus -Operation Deactivation -Plan $deactivationPlan)) {
         return
     }
 
     $reason = Read-InTUIPimOptionalReasonInput
-    if (-not (Confirm-InTUIPimDeactivation -Roles $deactivationPlan.AllowedRoles -Reason $reason)) {
-        return
-    }
-
-    $results = Show-InTUILoading -Title "[red]Submitting PIM deactivation request(s)...[/]" -ScriptBlock {
-        Invoke-InTUIPimRoleDeactivation -Plan $deactivationPlan -Reason $reason
-    }
-
-    Start-Sleep -Seconds 2
-    $refreshedActive = Show-InTUILoading -Title "[red]Refreshing active role status...[/]" -ScriptBlock {
-        @(Get-InTUIPimActiveDirectoryRole)
-    }
-    Update-InTUIPimDeactivationResultsFromActiveRoles -Results $results -ActiveRoles $refreshedActive
-
-    Complete-InTUIPimRoleChangeReauth `
-        -Results $results `
-        -CompletedStatus Deactivated | Out-Null
-
-    Show-InTUIPimActivationResults -Title 'PIM Deactivation Results' -Results $results
-    Read-InTUIKey
+    Invoke-InTUIPimPlannedRoleChange -Operation Deactivation -Plan $deactivationPlan -Reason $reason | Out-Null
 }
 
 function Get-InTUIPimRoleActivationData {
@@ -298,7 +242,7 @@ function Connect-InTUIPimPermissions {
     $tenantId = $script:TenantId
     $environment = if ($script:CloudEnvironment) { $script:CloudEnvironment } else { 'Global' }
 
-    Reconnect-InTUIGraph -TenantId $tenantId -Environment $environment -Scopes (Get-InTUIPimConnectionScopes) -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$script:UseBrowserAuth
+    Reconnect-InTUIGraph -TenantId $tenantId -Environment $environment -Scopes (Get-InTUIPimConnectionScopes)
 }
 
 function Get-InTUIPimRoleChoiceLabel {
@@ -405,76 +349,74 @@ function Get-InTUIPimActiveRoleSummary {
     return "[grey]Active now:[/]`n$($roleLabels -join "`n")"
 }
 
-function Get-InTUIPimRoleChangeReauthConfig {
+function Show-InTUIPimRoleChangePlanStatus {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
-        [ValidateSet('Activated', 'Deactivated')]
-        [string]$CompletedStatus
+        [ValidateSet('Activation', 'Deactivation')]
+        [string]$Operation,
+
+        [Parameter(Mandatory)]
+        [object]$Plan
     )
 
-    $configs = @{
-        Activated = [pscustomobject]@{
-            BrowserSuccessPurpose = 'PimActivation'
-            LoadingTitle          = '[red]Refreshing Graph token after PIM activation...[/]'
-            SuccessMessage        = 'Refreshed Microsoft Graph authentication after successful PIM activation.'
-            FailureMessage        = 'PIM activation succeeded, but Graph token refresh failed. Reconnect manually if Intune access still shows stale authorization.'
-        }
-        Deactivated = [pscustomobject]@{
-            BrowserSuccessPurpose = 'PimDeactivation'
-            LoadingTitle          = '[red]Refreshing Graph token after PIM deactivation...[/]'
-            SuccessMessage        = 'Refreshed Microsoft Graph authentication after successful PIM deactivation.'
-            FailureMessage        = 'PIM deactivation succeeded, but Graph token refresh failed. Reconnect manually if authorization still shows stale privileges.'
+    $operationInfo = Get-InTUIPimRoleChangeOperation -Operation $Operation
+
+    if ($Plan.BlockedResults.Count -gt 0) {
+        Show-InTUIWarning $operationInfo.BlockedWarning
+        foreach ($blockedResult in $Plan.BlockedResults) {
+            Write-InTUIText "[grey]- $(ConvertTo-InTUISafeMarkup -Text $blockedResult.RoleName): $(ConvertTo-InTUISafeMarkup -Text $blockedResult.Error)[/]"
         }
     }
 
-    return $configs[$CompletedStatus]
+    if ($Plan.AllowedRoles.Count -gt 0) {
+        return $true
+    }
+
+    Show-InTUIPimActivationResults -Title $operationInfo.ResultsTitle -Results $Plan.BlockedResults
+    Read-InTUIKey
+    return $false
 }
 
-function Complete-InTUIPimRoleChangeReauth {
+function Invoke-InTUIPimPlannedRoleChange {
     [CmdletBinding()]
     param(
-        [Parameter()]
-        [object[]]$Results = @(),
+        [Parameter(Mandatory)]
+        [ValidateSet('Activation', 'Deactivation')]
+        [string]$Operation,
 
         [Parameter(Mandatory)]
-        [ValidateSet('Activated', 'Deactivated')]
-        [string]$CompletedStatus
+        [object]$Plan,
+
+        [Parameter()]
+        [int]$Hours,
+
+        [Parameter()]
+        [string]$Reason
     )
 
-    $completedResults = @($Results | Where-Object { $_.Status -eq $CompletedStatus })
-    if ($completedResults.Count -eq 0) {
+    $operationInfo = Get-InTUIPimRoleChangeOperation -Operation $Operation
+    $confirmed = Confirm-InTUIPimRoleChange -OperationInfo $operationInfo -Roles $Plan.AllowedRoles -Hours $Hours -Reason $Reason
+    if (-not $confirmed) {
         return $false
     }
-    $config = Get-InTUIPimRoleChangeReauthConfig -CompletedStatus $CompletedStatus
-    Assert-InTUIBrowserAuthPurpose -Purpose $config.BrowserSuccessPurpose
 
-    $roleNames = @($completedResults | ForEach-Object { $_.RoleName } | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
-    Write-InTUILog -Message 'Refreshing Graph token after PIM role change' -Context @{
-        CompletedStatus = $CompletedStatus
-        CompletedCount  = $completedResults.Count
-        Roles          = ($roleNames -join ',')
+    $results = Show-InTUILoading -Title $operationInfo.SubmitTitle -ScriptBlock {
+        Invoke-InTUIPimRoleChange -Operation $Operation -Plan $Plan -Hours $Hours -Reason $Reason
     }
 
-    $reauthScopes = Get-InTUIPimPostRoleChangeRefreshScopes
-    $reauthMode = Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$script:UseDeviceCode -UseBrowserAuth:$script:UseBrowserAuth
-
-    $refreshed = Show-InTUILoading -Title $config.LoadingTitle -ScriptBlock {
-        Reconnect-InTUIGraph `
-            -Scopes $reauthScopes `
-            -UseDeviceCode:($reauthMode -eq 'DeviceCode') `
-            -UseBrowserAuth:($reauthMode -eq 'BrowserAuth') `
-            -BrowserSuccessPurpose $config.BrowserSuccessPurpose
+    Start-Sleep -Seconds 2
+    $refreshedActive = Show-InTUILoading -Title $operationInfo.RefreshTitle -ScriptBlock {
+        @(Get-InTUIPimActiveDirectoryRole)
     }
+    Update-InTUIPimRoleChangeResultsFromActiveRoles -Results $results -ActiveRoles $refreshedActive -OperationInfo $operationInfo
 
-    if ($refreshed) {
-        Show-InTUIInfo $config.SuccessMessage
-    }
-    else {
-        Show-InTUIWarning $config.FailureMessage
-    }
+    Complete-InTUIPimRoleChangeReauth -Results $results -CompletedStatus $operationInfo.CompletedStatus | Out-Null
 
-    return $refreshed
+    Show-InTUIPimActivationResults -Title $operationInfo.ResultsTitle -Results $results
+    Read-InTUIKey
+
+    return $true
 }
 
 function Resolve-InTUIPimSelectedRole {
@@ -549,6 +491,39 @@ function Read-InTUIPimOptionalReasonInput {
     return $reason.Trim()
 }
 
+function Confirm-InTUIPimRoleChange {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$OperationInfo,
+
+        [Parameter(Mandatory)]
+        [object[]]$Roles,
+
+        [Parameter()]
+        [int]$Hours,
+
+        [Parameter()]
+        [string]$Reason
+    )
+
+    $roleLines = @($Roles | ForEach-Object {
+        $scope = Get-InTUIPimScopeLabel -DirectoryScopeId $_.DirectoryScopeId
+        "- $($_.DisplayName) ($scope)"
+    })
+    $reasonLine = if ([string]::IsNullOrWhiteSpace($Reason)) { 'N/A' } else { $Reason }
+    $durationLine = if ($OperationInfo.UsesDuration) { "`n[grey]Duration:[/] $Hours hour(s)" } else { '' }
+    $content = @"
+[bold white]$($OperationInfo.SelectionLabel):[/]
+$($roleLines -join "`n")
+$durationLine
+[grey]Reason:[/] $reasonLine
+"@
+
+    Show-InTUIPanel -Title "[red]Review PIM $($OperationInfo.Operation)[/]" -Content $content -BorderColor Red
+    return (Show-InTUIConfirm -Message "[yellow]Submit $($OperationInfo.Operation.ToLowerInvariant()) request(s)?[/]")
+}
+
 function Confirm-InTUIPimActivation {
     [CmdletBinding()]
     param(
@@ -562,20 +537,8 @@ function Confirm-InTUIPimActivation {
         [string]$Reason
     )
 
-    $roleLines = @($Roles | ForEach-Object {
-        $scope = Get-InTUIPimScopeLabel -DirectoryScopeId $_.DirectoryScopeId
-        "- $($_.DisplayName) ($scope)"
-    })
-    $content = @"
-[bold white]Selected roles:[/]
-$($roleLines -join "`n")
-
-[grey]Duration:[/] $Hours hour(s)
-[grey]Reason:[/] $Reason
-"@
-
-    Show-InTUIPanel -Title "[red]Review PIM Activation[/]" -Content $content -BorderColor Red
-    return (Show-InTUIConfirm -Message "[yellow]Submit activation request(s)?[/]")
+    $operationInfo = Get-InTUIPimRoleChangeOperation -Operation Activation
+    Confirm-InTUIPimRoleChange -OperationInfo $operationInfo -Roles $Roles -Hours $Hours -Reason $Reason
 }
 
 function Confirm-InTUIPimDeactivation {
@@ -588,72 +551,8 @@ function Confirm-InTUIPimDeactivation {
         [string]$Reason
     )
 
-    $roleLines = @($Roles | ForEach-Object {
-        $scope = Get-InTUIPimScopeLabel -DirectoryScopeId $_.DirectoryScopeId
-        "- $($_.DisplayName) ($scope)"
-    })
-    $reasonLine = if ([string]::IsNullOrWhiteSpace($Reason)) { 'N/A' } else { $Reason }
-    $content = @"
-[bold white]Selected active roles:[/]
-$($roleLines -join "`n")
-
-[grey]Reason:[/] $reasonLine
-"@
-
-    Show-InTUIPanel -Title "[red]Review PIM Deactivation[/]" -Content $content -BorderColor Red
-    return (Show-InTUIConfirm -Message "[yellow]Submit deactivation request(s)?[/]")
-}
-
-function Update-InTUIPimActivationResultsFromActiveRoles {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [object[]]$Results = @(),
-
-        [Parameter()]
-        [object[]]$ActiveRoles = @()
-    )
-
-    $activeKeys = @{}
-    foreach ($role in @($ActiveRoles | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.RoleDefinitionId) })) {
-        $activeKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
-    }
-
-    foreach ($result in @($Results)) {
-        if ($result.Status -eq 'Failed' -or $null -eq $result.Role) {
-            continue
-        }
-
-        if ($activeKeys.ContainsKey((Get-InTUIPimRoleKey -Role $result.Role))) {
-            $result.Status = 'Activated'
-        }
-    }
-}
-
-function Update-InTUIPimDeactivationResultsFromActiveRoles {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [object[]]$Results = @(),
-
-        [Parameter()]
-        [object[]]$ActiveRoles = @()
-    )
-
-    $activeKeys = @{}
-    foreach ($role in @($ActiveRoles | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.RoleDefinitionId) })) {
-        $activeKeys[(Get-InTUIPimRoleKey -Role $role)] = $true
-    }
-
-    foreach ($result in @($Results)) {
-        if ($result.Status -eq 'Failed' -or $null -eq $result.Role) {
-            continue
-        }
-
-        if (-not $activeKeys.ContainsKey((Get-InTUIPimRoleKey -Role $result.Role))) {
-            $result.Status = 'Deactivated'
-        }
-    }
+    $operationInfo = Get-InTUIPimRoleChangeOperation -Operation Deactivation
+    Confirm-InTUIPimRoleChange -OperationInfo $operationInfo -Roles $Roles -Reason $Reason
 }
 
 function Show-InTUIPimActivationResults {
