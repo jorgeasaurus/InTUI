@@ -7,6 +7,7 @@ $InTUITestBootstrap = {
     $script:PageSize = 50
     $script:Connected = $false
     $script:CloudEnvironment = 'Global'
+    $script:GraphAuthMode = 'BrowserAuth'
 
     $script:CloudEnvironments = @{
         'Global' = @{
@@ -83,10 +84,12 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/UIHelpers.ps1"
     . "$ProjectRoot/Private/InputPrompt.ps1"
     . "$ProjectRoot/Private/MenuArrowMulti.ps1"
+    . "$ProjectRoot/Private/GraphAuthMode.ps1"
     . "$ProjectRoot/Private/GraphHelpers.ps1"
     . "$ProjectRoot/Private/ReportHelpers.ps1"
     . "$ProjectRoot/Private/AppIntentHelpers.ps1"
     . "$ProjectRoot/Private/PimRoleActivation.ps1"
+    . "$ProjectRoot/Private/PimRoleChange.ps1"
     . "$ProjectRoot/Private/GlobalSearch.ps1"
 
     . "$ProjectRoot/Views/Apps.ps1"

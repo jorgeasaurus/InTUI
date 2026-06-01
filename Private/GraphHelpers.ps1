@@ -67,56 +67,6 @@ function Show-InTUIGraphScopes {
     Read-InTUIKey
 }
 
-function Assert-InTUIGraphDelegatedAuthMode {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [switch]$UseDeviceCode,
-
-        [Parameter()]
-        [switch]$UseBrowserAuth
-    )
-
-    if ($UseDeviceCode -and $UseBrowserAuth) {
-        throw 'UseDeviceCode and UseBrowserAuth are mutually exclusive delegated authentication modes.'
-    }
-}
-
-function Assert-InTUIGraphAuthMode {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [switch]$ClientCredential,
-
-        [Parameter()]
-        [switch]$UseDeviceCode,
-
-        [Parameter()]
-        [switch]$UseBrowserAuth
-    )
-
-    Assert-InTUIGraphDelegatedAuthMode -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
-    if ($ClientCredential -and ($UseDeviceCode -or $UseBrowserAuth)) {
-        throw 'Client credential authentication cannot be combined with delegated authentication switches.'
-    }
-}
-
-function Resolve-InTUIGraphDelegatedAuthMode {
-    [CmdletBinding()]
-    param(
-        [Parameter()]
-        [switch]$UseDeviceCode,
-
-        [Parameter()]
-        [switch]$UseBrowserAuth
-    )
-
-    Assert-InTUIGraphAuthMode -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
-
-    if ($UseDeviceCode) { return 'DeviceCode' }
-    return 'BrowserAuth'
-}
-
 function Connect-InTUIGraph {
     <#
     .SYNOPSIS
@@ -133,10 +83,10 @@ function Connect-InTUIGraph {
         Cloud environment: Global, USGov, USGovDoD, or China.
     .PARAMETER UseBrowserAuth
         Use InTUI's WAM-free PKCE loopback browser flow for delegated auth.
-    .PARAMETER BrowserSuccessPurpose
-        Browser auth success page purpose.
-    .PARAMETER BrowserErrorPurpose
-        Browser auth error page purpose.
+    .PARAMETER BrowserSuccessContent
+        Browser auth success page content.
+    .PARAMETER BrowserErrorContent
+        Browser auth error page content.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Microsoft.Graph.Authentication requires a PSCredential for client secret authentication.')]
     [CmdletBinding()]
@@ -177,10 +127,10 @@ function Connect-InTUIGraph {
         [switch]$UseBrowserAuth,
 
         [Parameter()]
-        [string]$BrowserSuccessPurpose = 'Authentication',
+        [object]$BrowserSuccessContent,
 
         [Parameter()]
-        [string]$BrowserErrorPurpose = 'Authentication'
+        [object]$BrowserErrorContent
     )
 
     $envConfig = $script:CloudEnvironments[$Environment]
@@ -188,16 +138,7 @@ function Connect-InTUIGraph {
     $useClientCredential = $ClientId -and $ClientSecret -and $TenantId
 
     try {
-        $delegatedAuthMode = 'None'
-        if ($useClientCredential) {
-            Assert-InTUIGraphAuthMode -ClientCredential -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
-        }
-        else {
-            $delegatedAuthMode = Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
-        }
-
-        $authMode = if ($useClientCredential) { 'ClientCredential' }
-                    else { $delegatedAuthMode }
+        $authMode = Resolve-InTUIGraphAuthMode -ClientCredential:$useClientCredential -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
 
         Write-InTUILog -Message "Connecting to Microsoft Graph" -Context @{
             Environment  = $Environment
@@ -206,14 +147,14 @@ function Connect-InTUIGraph {
             AuthMode     = $authMode
         }
 
-        if ($useClientCredential) {
+        if ($authMode -eq 'ClientCredential') {
             $secureSecret = ConvertTo-SecureString -String $ClientSecret -AsPlainText -Force
             $credential = [System.Management.Automation.PSCredential]::new($ClientId, $secureSecret)
             Connect-MgGraph -TenantId $TenantId -ClientSecretCredential $credential -NoWelcome:$true -Environment $envConfig.MgEnvironment
         }
         else {
-            if ($delegatedAuthMode -eq 'BrowserAuth') {
-                Connect-InTUIBrowserGraph -Scopes $Scopes -EnvironmentConfig $envConfig -TenantId $TenantId -ClientId $ClientId -SuccessPurpose $BrowserSuccessPurpose -ErrorPurpose $BrowserErrorPurpose
+            if ($authMode -eq 'BrowserAuth') {
+                Connect-InTUIBrowserGraph -Scopes $Scopes -EnvironmentConfig $envConfig -TenantId $TenantId -ClientId $ClientId -SuccessContent $BrowserSuccessContent -ErrorContent $BrowserErrorContent
             }
             else {
                 $params = @{
@@ -239,8 +180,7 @@ function Connect-InTUIGraph {
         $script:GraphBaseUrl = $envConfig.GraphBaseUrl
         $script:GraphBetaUrl = $envConfig.GraphBetaUrl
         $script:Connected = $true
-        $script:UseDeviceCode = (-not $useClientCredential -and $delegatedAuthMode -eq 'DeviceCode')
-        $script:UseBrowserAuth = (-not $useClientCredential -and $delegatedAuthMode -eq 'BrowserAuth')
+        Set-InTUIGraphAuthModeState -AuthMode $authMode
         $script:TenantId = $context.TenantId
         $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context -ClientId $ClientId -ClientCredential:$useClientCredential
         $script:Account = $connectionDisplay.Account
@@ -281,10 +221,10 @@ function Reconnect-InTUIGraph {
         [switch]$UseBrowserAuth,
 
         [Parameter()]
-        [string]$BrowserSuccessPurpose = 'Authentication',
+        [object]$BrowserSuccessContent,
 
         [Parameter()]
-        [string]$BrowserErrorPurpose = 'Authentication'
+        [object]$BrowserErrorContent
     )
 
     $context = Get-MgContext -ErrorAction SilentlyContinue
@@ -309,15 +249,12 @@ function Reconnect-InTUIGraph {
 
     $scopeList = @($Scopes)
 
-    if (-not $PSBoundParameters.ContainsKey('UseDeviceCode') -and $script:UseDeviceCode) {
-        $UseDeviceCode = [switch]$true
+    $delegatedAuthMode = if ($PSBoundParameters.ContainsKey('UseDeviceCode') -or $PSBoundParameters.ContainsKey('UseBrowserAuth')) {
+        Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
     }
-
-    if (-not $PSBoundParameters.ContainsKey('UseBrowserAuth') -and $script:UseBrowserAuth) {
-        $UseBrowserAuth = [switch]$true
+    else {
+        Get-InTUIGraphCurrentDelegatedAuthMode
     }
-
-    $delegatedAuthMode = Resolve-InTUIGraphDelegatedAuthMode -UseDeviceCode:$UseDeviceCode -UseBrowserAuth:$UseBrowserAuth
 
     Write-InTUILog -Message 'Reconnecting to Microsoft Graph' -Context @{
         TenantId      = $TenantId
@@ -333,14 +270,11 @@ function Reconnect-InTUIGraph {
     if ($scopeList.Count -gt 0) {
         $connectParams['Scopes'] = $scopeList
     }
-    if ($delegatedAuthMode -eq 'DeviceCode') {
-        $connectParams['UseDeviceCode'] = $true
-    }
-    if ($delegatedAuthMode -eq 'BrowserAuth') {
-        $connectParams['UseBrowserAuth'] = $true
-        $connectParams['BrowserSuccessPurpose'] = $BrowserSuccessPurpose
-        $connectParams['BrowserErrorPurpose'] = $BrowserErrorPurpose
-    }
+    Add-InTUIGraphDelegatedAuthParameters `
+        -Parameters $connectParams `
+        -AuthMode $delegatedAuthMode `
+        -BrowserSuccessContent $BrowserSuccessContent `
+        -BrowserErrorContent $BrowserErrorContent
 
     if ($delegatedAuthMode -ne 'BrowserAuth') {
         Disconnect-MgGraph -ErrorAction SilentlyContinue

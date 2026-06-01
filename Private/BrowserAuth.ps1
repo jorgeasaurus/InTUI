@@ -67,15 +67,14 @@ function Resolve-InTUIBrowserAuthHtml {
         [string]$Type,
 
         [Parameter()]
-        [string]$SuccessPurpose = 'Authentication',
+        [object]$SuccessContent,
 
         [Parameter()]
-        [string]$ErrorPurpose = 'Authentication'
+        [object]$ErrorContent
     )
 
-    $purpose = if ($Type -eq 'Success') { $SuccessPurpose } else { $ErrorPurpose }
-    Assert-InTUIBrowserAuthPurpose -Purpose $purpose
-    return Get-InTUIBrowserAuthHtml -Type $Type -Purpose $purpose
+    $content = if ($Type -eq 'Success') { $SuccessContent } else { $ErrorContent }
+    return Get-InTUIBrowserAuthHtml -Type $Type -Content $content
 }
 
 function Invoke-InTUIBrowserAuthTokenRequest {
@@ -198,10 +197,10 @@ function Get-InTUIBrowserAccessToken {
         [string]$Claims,
 
         [Parameter()]
-        [string]$SuccessPurpose = 'Authentication',
+        [object]$SuccessContent,
 
         [Parameter()]
-        [string]$ErrorPurpose = 'Authentication'
+        [object]$ErrorContent
     )
 
     $resolvedClientId = if (-not [string]::IsNullOrWhiteSpace($ClientId)) {
@@ -212,8 +211,8 @@ function Get-InTUIBrowserAccessToken {
     }
 
     $resolvedScopes = ConvertTo-InTUIBrowserAuthScope -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig
-    $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessPurpose $SuccessPurpose -ErrorPurpose $ErrorPurpose
-    $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -SuccessPurpose $SuccessPurpose -ErrorPurpose $ErrorPurpose
+    $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessContent $SuccessContent -ErrorContent $ErrorContent
+    $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -SuccessContent $SuccessContent -ErrorContent $ErrorContent
     $authorityHost = if ([string]::IsNullOrWhiteSpace([string]$EnvironmentConfig.AuthorityHost)) {
         'https://login.microsoftonline.com'
     }
@@ -313,13 +312,13 @@ function Connect-InTUIBrowserGraph {
         [string]$ClientId,
 
         [Parameter()]
-        [string]$SuccessPurpose = 'Authentication',
+        [object]$SuccessContent,
 
         [Parameter()]
-        [string]$ErrorPurpose = 'Authentication'
+        [object]$ErrorContent
     )
 
-    $accessToken = Get-InTUIBrowserAccessToken -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -ClientId $ClientId -SuccessPurpose $SuccessPurpose -ErrorPurpose $ErrorPurpose
+    $accessToken = Get-InTUIBrowserAccessToken -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig -TenantId $TenantId -ClientId $ClientId -SuccessContent $SuccessContent -ErrorContent $ErrorContent
     if ([string]::IsNullOrWhiteSpace($accessToken)) {
         throw 'Browser authentication did not return an access token.'
     }

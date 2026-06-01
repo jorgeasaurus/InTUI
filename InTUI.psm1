@@ -13,6 +13,7 @@ catch {
 $script:PageSize = 50
 $script:Connected = $false
 $script:CloudEnvironment = 'Global'
+$script:GraphAuthMode = 'BrowserAuth'
 
 # Cache settings
 $script:CachePath = Join-Path $HOME '.intui_cache'
