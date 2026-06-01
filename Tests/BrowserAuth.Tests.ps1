@@ -156,7 +156,7 @@ Describe 'Browser Auth Helpers' {
 
         $successHtml | Should -Match 'Authentication Successful - InTUI'
         $successHtml | Should -Match '\[ I N T U I \]'
-        $successHtml | Should -Match 'v1\.0\.3'
+        $successHtml | Should -Match "v$([regex]::Escape($script:InTUIVersion))"
         $successHtml | Should -Match '██╗███╗   ██╗████████╗██╗   ██╗██╗'
         $successHtml | Should -Match 'Intune Terminal User Interface'
         $errorHtml | Should -Match 'Authentication Failed - InTUI'

@@ -122,6 +122,7 @@ function Invoke-Test {
     $config = New-PesterConfiguration
     $config.Run.Path = Join-Path $ProjectRoot 'Tests'
     $config.Run.Exit = $false
+    $config.Run.PassThru = $true
     $config.Output.Verbosity = 'Detailed'
     $config.TestResult.Enabled = $true
     $config.TestResult.OutputPath = Join-Path $TestResultsDir 'TestResults.xml'

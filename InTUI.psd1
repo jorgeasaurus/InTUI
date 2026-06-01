@@ -1,6 +1,6 @@
 @{
     RootModule        = 'InTUI.psm1'
-    ModuleVersion     = '1.0.3'
+    ModuleVersion     = '1.0.4'
     GUID              = 'bec8fb22-9b4e-4ae9-900c-6d7aac7ec498'
     Author            = 'jorgeasaurus'
     CompanyName       = 'Unknown'
@@ -24,7 +24,7 @@
             LicenseUri   = 'https://github.com/jorgeasaurus/InTUI/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/jorgeasaurus/InTUI'
             ReleaseNotes = @'
-1.0.3
+1.0.4
 - Added InTUI-branded WAM-free browser authentication with custom completion pages.
 - Added PIM activation and deactivation confirmation pages after role-change reauthentication.
 - Improved PIM deactivation handling with a minimum-age warning for recently activated roles.
