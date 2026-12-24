@@ -278,7 +278,7 @@ function Reconnect-InTUIGraph {
         -BrowserErrorContent $BrowserErrorContent
 
     if ($delegatedAuthMode -ne 'BrowserAuth') {
-        Disconnect-MgGraph -ErrorAction SilentlyContinue
+        $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
         $script:Connected = $false
     }
 

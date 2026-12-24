@@ -1,11 +1,12 @@
 $script:LogFilePath = $null
+$script:LogDirectory = Join-Path $HOME '.intui_logs'
 
 function Initialize-InTUILog {
     <#
     .SYNOPSIS
-        Initializes the InTUI verbose log file in the working directory.
+        Initializes the InTUI verbose log file.
     .DESCRIPTION
-        Creates a timestamped log file in the current working directory.
+        Creates a timestamped log file in the .intui_logs folder of the user profile.
         All subsequent calls to Write-InTUILog will append to this file.
     #>
     [CmdletBinding()]
@@ -15,7 +16,10 @@ function Initialize-InTUILog {
     )
 
     if (-not $LogDirectory) {
-        $LogDirectory = Get-Location -PSProvider FileSystem | Select-Object -ExpandProperty Path
+        $LogDirectory = $script:LogDirectory
+        if (-not (Test-Path $LogDirectory)) {
+            $null = New-Item -Path $LogDirectory -ItemType Directory -Force -ErrorAction SilentlyContinue
+        }
     }
 
     $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'

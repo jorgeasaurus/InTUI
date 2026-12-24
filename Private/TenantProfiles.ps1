@@ -112,24 +112,25 @@ function Show-InTUITenantSwitcher {
     $profiles = @(Get-InTUITenantProfiles)
 
     if ($profiles.Count -eq 0) {
-        Show-InTUIWarning "No saved tenant profiles. Connect to a tenant and use 'Save Current Tenant' to create one."
-        Read-InTUIKey
-        return
+        Show-InTUIInfo "No saved tenant profiles yet. Save the current tenant to create one."
     }
 
     $choices = @()
     foreach ($tenantProfile in $profiles) {
         $current = if ($tenantProfile.TenantId -eq $script:TenantId -and $tenantProfile.Environment -eq $script:CloudEnvironment) { ' [green](current)[/]' } else { '' }
         $envLabel = if ($script:CloudEnvironments[$tenantProfile.Environment]) { $script:CloudEnvironments[$tenantProfile.Environment].Label } else { $tenantProfile.Environment }
-        $choices += "$($tenantProfile.Label) [grey]| $envLabel | $($tenantProfile.Account) | Last: $($tenantProfile.LastUsed)[/]$current"
+        $choices += "$(ConvertTo-InTUISafeMarkup -Text $tenantProfile.Label) [grey]| $envLabel | $($tenantProfile.Account) | Last: $($tenantProfile.LastUsed)[/]$current"
     }
 
-    $choiceMap = Get-InTUIChoiceMap -Choices $choices
-    $menuChoices = @($choiceMap.Choices + '─────────────' + 'Save Current Tenant' + 'Back')
+    $menuChoices = @('Save Current Tenant', 'Back')
+    if ($profiles.Count -gt 0) {
+        $choiceMap = Get-InTUIChoiceMap -Choices $choices
+        $menuChoices = @($choiceMap.Choices + '─────────────' + $menuChoices)
+    }
 
     $selection = Show-InTUIMenu -Title "[blue]Tenant Profiles[/]" -Choices $menuChoices
 
-    if ($selection -eq 'Back') { return }
+    if (-not $selection -or $selection -eq 'Back') { return }
 
     if ($selection -eq 'Save Current Tenant') {
         Save-InTUITenantProfile
@@ -149,7 +150,7 @@ function Show-InTUITenantSwitcher {
 
         Write-InTUILog -Message "Switching tenant via profile" -Context @{ Label = $selected.Label; TenantId = $selected.TenantId; Environment = $selected.Environment }
 
-        Disconnect-MgGraph -ErrorAction SilentlyContinue
+        $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
         $script:Connected = $false
         $connected = Connect-InTUI -TenantId $selected.TenantId -Environment $selected.Environment
 
@@ -158,49 +159,63 @@ function Show-InTUITenantSwitcher {
             $selected.Account = $script:Account
             ConvertTo-Json -InputObject @($profiles) -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
         }
+        else {
+            # Leave the error on screen; the main menu clears it
+            Read-InTUIKey
+        }
     }
 }
 
 function Show-InTUITenantHealthSummary {
     <#
     .SYNOPSIS
-        Shows a quick health summary of the connected tenant on connect.
+        Shows a quick health summary of the connected tenant.
     #>
     [CmdletBinding()]
     param()
 
-    $healthData = Show-InTUILoading -Title "[blue]Loading tenant health...[/]" -ScriptBlock {
-        $org = Invoke-InTUIGraphRequest -Uri '/organization?$select=displayName,verifiedDomains,assignedPlans'
-        $deviceOverview = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDeviceOverview' -Beta
-        $compliance = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -Beta
+    Clear-Host
+    Show-InTUIHeader
+    Show-InTUIBreadcrumb -Path @('Home', 'Tenant Health')
 
+    $data = Show-InTUILoading -Title "[blue]Loading tenant health...[/]" -ScriptBlock {
         @{
-            OrgName       = if ($org.value) { $org.value[0].displayName } else { 'Unknown' }
-            Domains       = if ($org.value) { ($org.value[0].verifiedDomains | Where-Object { $_.isDefault }).name } else { 'Unknown' }
-            EnrolledCount = $deviceOverview.enrolledDeviceCount ?? 0
-            Compliant     = $compliance.compliantDeviceCount ?? 0
-            NonCompliant  = $compliance.nonCompliantDeviceCount ?? 0
-            Error         = $compliance.errorDeviceCount ?? 0
+            Org        = @((Invoke-InTUIGraphRequest -Uri '/organization?$select=displayName,verifiedDomains').value)[0]
+            Overview   = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDeviceOverview' -Beta
+            Compliance = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -Beta
         }
     }
 
-    if ($null -eq $healthData) { return }
+    if ($null -eq $data.Org -and $null -eq $data.Overview -and $null -eq $data.Compliance) {
+        Show-InTUIWarning "Could not load tenant health. Check your connection and permissions."
+        Read-InTUIKey
+        return
+    }
 
-    $complianceRate = if ($healthData.EnrolledCount -gt 0) {
-        [math]::Round(($healthData.Compliant / $healthData.EnrolledCount) * 100, 1)
-    } else { 0 }
+    $domain = ($data.Org.verifiedDomains | Where-Object { $_.isDefault }).name
+    $compliance = $data.Compliance
 
-    $rateColor = if ($complianceRate -ge 90) { 'green' } elseif ($complianceRate -ge 70) { 'yellow' } else { 'red' }
+    # Same basis as Compliance Overview: devices that were evaluated
+    $evaluated = [int]$compliance.compliantDeviceCount + [int]$compliance.nonCompliantDeviceCount +
+                 [int]$compliance.inGracePeriodCount + [int]$compliance.errorDeviceCount
+    $rateText = if ($evaluated -gt 0) {
+        $rate = [math]::Round(([int]$compliance.compliantDeviceCount / $evaluated) * 100, 1)
+        $rateColor = if ($rate -ge 90) { 'green' } elseif ($rate -ge 70) { 'yellow' } else { 'red' }
+        "[$rateColor]${rate}%[/]"
+    }
+    else { '[grey]N/A[/]' }
 
     $content = @"
-[grey]Organization:[/]    [white]$($healthData.OrgName)[/]
-[grey]Default Domain:[/]  [white]$($healthData.Domains)[/]
-[grey]Enrolled Devices:[/] [white]$($healthData.EnrolledCount)[/]
-[grey]Compliance Rate:[/] [$rateColor]${complianceRate}%[/]
-[grey]  Compliant:[/]     [green]$($healthData.Compliant)[/]
-[grey]  Non-compliant:[/] [red]$($healthData.NonCompliant)[/]
-[grey]  Error:[/]         [red]$($healthData.Error)[/]
+[grey]Organization:[/]     [white]$(ConvertTo-InTUISafeMarkup -Text ($data.Org.displayName ?? 'N/A'))[/]
+[grey]Default Domain:[/]   [white]$($domain ?? 'N/A')[/]
+[grey]Enrolled Devices:[/] [white]$($data.Overview.enrolledDeviceCount ?? 'N/A')[/]
+[grey]Compliance Rate:[/]  $rateText
+[grey]  Compliant:[/]      [green]$($compliance.compliantDeviceCount ?? 'N/A')[/]
+[grey]  Non-compliant:[/]  [red]$($compliance.nonCompliantDeviceCount ?? 'N/A')[/]
+[grey]  Grace period:[/]   [yellow]$($compliance.inGracePeriodCount ?? 'N/A')[/]
+[grey]  Error:[/]          [red]$($compliance.errorDeviceCount ?? 'N/A')[/]
 "@
 
     Show-InTUIPanel -Title "[blue]Tenant Health[/]" -Content $content -BorderColor Blue
+    Read-InTUIKey
 }

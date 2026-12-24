@@ -154,7 +154,7 @@ function Start-InTUI {
             }
             @{
                 Title = 'Session'
-                Items = @('Refresh Dashboard', 'Current Graph Scopes', 'Switch Tenant', 'Switch Cloud Environment', 'Help', 'Exit')
+                Items = @('Refresh Dashboard', 'Current Graph Scopes', 'Tenant Health', 'Tenant Profiles', 'Switch Tenant', 'Switch Cloud Environment', 'Help', 'Exit')
             }
         )
 
@@ -265,11 +265,19 @@ function Start-InTUI {
                 Write-InTUILog -Message "Showing current Graph scopes"
                 Show-InTUIGraphScopes
             }
+            'Tenant Health' {
+                Write-InTUILog -Message "Opening Tenant Health"
+                Show-InTUITenantHealthSummary
+            }
+            'Tenant Profiles' {
+                Write-InTUILog -Message "Opening Tenant Profiles"
+                Show-InTUITenantSwitcher
+            }
             'Switch Tenant' {
                 $newTenant = Read-InTUITextInput -Message "[blue]Enter Tenant ID or domain[/]"
                 if ($newTenant) {
                     Write-InTUILog -Message "Switching tenant" -Context @{ NewTenant = $newTenant }
-                    Disconnect-MgGraph -ErrorAction SilentlyContinue
+                    $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
                     $script:Connected = $false
                     $null = Connect-InTUI -TenantId $newTenant -Environment $script:CloudEnvironment
                 }
@@ -294,7 +302,7 @@ function Start-InTUI {
                     }
                     if ($selectedEnv -and $selectedEnv -ne $script:CloudEnvironment) {
                         Write-InTUILog -Message "Switching cloud environment" -Context @{ From = $script:CloudEnvironment; To = $selectedEnv }
-                        Disconnect-MgGraph -ErrorAction SilentlyContinue
+                        $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
                         $script:Connected = $false
                         $null = Connect-InTUI -Environment $selectedEnv
                     }

@@ -76,6 +76,7 @@ function Show-InTUISettings {
 [grey]Cache TTL:[/]          [white]$($script:CacheTTL)s[/]
 [grey]Theme:[/]              [white]$($script:InTUIConfig.Theme)[/]
 [grey]Config File:[/]        [white]$($script:ConfigPath)[/]
+[grey]Log Folder:[/]         [white]$($script:LogDirectory)[/]
 "@
 
         Show-InTUIPanel -Title "[blue]Current Settings[/]" -Content $content -BorderColor Blue

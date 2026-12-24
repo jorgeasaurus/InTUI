@@ -458,3 +458,183 @@ Describe 'Start-InTUI connection reuse' {
         Should -Invoke Connect-InTUI -Times 0 -Exactly
     }
 }
+
+Describe 'Failed connection to a saved profile' {
+    It 'Should return false even though Disconnect-MgGraph outputs the old context' {
+        Mock Show-InTUIConnectionWizard { @{ FromProfile = $true; Profile = [pscustomobject]@{ TenantId = 't'; Environment = 'Global' } } }
+        Mock Disconnect-MgGraph { [pscustomobject]@{ TenantId = 'old' } }
+        Mock Show-InTUILoading { $false }
+        Mock Clear-Host { }
+        Mock Show-InTUIHeader { }
+        Mock Write-InTUIText { }
+
+        Connect-InTUI -Interactive | Should -BeExactly $false
+    }
+}
+
+Describe 'Menu entries' {
+    It 'Should open <Function> from <Entry>' -ForEach @(
+        @{ Entry = 'Tenant Health'; Function = 'Show-InTUITenantHealthSummary' }
+        @{ Entry = 'Tenant Profiles'; Function = 'Show-InTUITenantSwitcher' }
+    ) {
+        foreach ($command in 'Initialize-InTUILog', 'Initialize-InTUIConfig', 'Initialize-InTUICache', 'Clear-Host', 'Show-InTUIHeader',
+            'Show-InTUIBreadcrumb', 'Show-InTUIDashboard', 'Write-InTUIText', $Function) { Mock $command { } }
+        function Initialize-InTUIHistory { }
+        $script:HasArrowKeySupport = $false
+        $script:Calls = 0
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = 't1'; Account = 'a'; Environment = 'Global' } }
+        Mock Show-InTUIMenuClassic {
+            $script:Calls++
+            [array]::IndexOf($Choices, $(if ($script:Calls -eq 1) { $Entry } else { 'Exit' }))
+        }
+
+        Start-InTUI
+        Should -Invoke $Function -Times 1 -Exactly
+    }
+
+    It 'Should offer dependencies for <Type>: <Expected>' -ForEach @(
+        @{ Type = 'win32LobApp'; Expected = $true }
+        @{ Type = 'win32CatalogApp'; Expected = $true }
+        @{ Type = 'iosStoreApp'; Expected = $false }
+    ) {
+        foreach ($command in 'Clear-Host', 'Show-InTUIHeader', 'Show-InTUIBreadcrumb', 'Show-InTUIPanel', 'Show-InTUIWin32AppDependencies') { Mock $command { } }
+        function Add-InTUIHistoryEntry { }
+        Mock Show-InTUILoading { & $ScriptBlock }
+        Mock Invoke-InTUIGraphRequest { [pscustomobject]@{ displayName = 'App'; '@odata.type' = "#microsoft.graph.$Type" } }
+        $script:Calls = 0
+        Mock Show-InTUIMenu {
+            $script:Calls++
+            if ($script:Calls -eq 1 -and $Choices -contains 'View Dependencies & Supersedence') { return 'View Dependencies & Supersedence' }
+            'Back to Apps'
+        }
+
+        Show-InTUIAppDetail -AppId 'app-1'
+        Should -Invoke Show-InTUIWin32AppDependencies -Times ([int]$Expected) -Exactly
+    }
+}
+
+Describe 'Win32 app relationships' {
+    BeforeEach {
+        foreach ($command in 'Clear-Host', 'Show-InTUIHeader', 'Show-InTUIBreadcrumb', 'Read-InTUIKey', 'Show-InTUIError') { Mock $command { } }
+        Mock Show-InTUILoading { & $ScriptBlock }
+        Mock Show-InTUITable { $script:Rows = $Rows }
+    }
+
+    It 'Should tell type and direction apart' {
+        Mock Invoke-InTUIGraphRequest {
+            $rel = {
+                param($Type, $Target, $Props)
+                [pscustomobject](@{ '@odata.type' = "#microsoft.graph.mobileApp$Type"; targetType = $Target; targetDisplayName = 'Other' } + $Props)
+            }
+            [pscustomobject]@{ value = @(
+                    & $rel 'Dependency' 'child' @{ dependencyType = 'autoInstall' }
+                    & $rel 'Dependency' 'parent' @{ dependencyType = 'detect' }
+                    & $rel 'Supersedence' 'child' @{ supersedenceType = 'replace' }
+                    & $rel 'Supersedence' 'parent' @{ supersedenceType = 'update' }
+                ) }
+        }
+
+        Show-InTUIWin32AppDependencies -AppId 'app-1' -AppName 'App'
+        $script:Rows | ForEach-Object { $_[0] } | Should -Be @('Depends on', 'Required by', 'Supersedes', 'Superseded by')
+        $script:Rows | ForEach-Object { $_[3] } | Should -Be @('Auto install', 'Detect only', 'Replace (uninstall previous)', 'Update')
+    }
+
+    It 'Should report a failed request as an error' {
+        Mock Invoke-InTUIGraphRequest { $null }
+        Show-InTUIWin32AppDependencies -AppId 'app-1'
+        Should -Invoke Show-InTUIError -Times 1 -Exactly
+    }
+}
+
+Describe 'Tenant health' {
+    BeforeEach {
+        foreach ($command in 'Clear-Host', 'Show-InTUIHeader', 'Show-InTUIBreadcrumb', 'Read-InTUIKey', 'Show-InTUIWarning') { Mock $command { } }
+        Mock Show-InTUILoading { & $ScriptBlock }
+        Mock Show-InTUIPanel { $script:Panel = Strip-InTUIMarkup -Text $Content }
+        $script:Panel = $null
+    }
+
+    It 'Should show the tenant and its compliance rate' {
+        Mock Invoke-InTUIGraphRequest {
+            switch -Wildcard ($Uri) {
+                '/organization*' {
+                    [pscustomobject]@{ value = @([pscustomobject]@{ displayName = 'Contoso'; verifiedDomains = @([pscustomobject]@{ name = 'contoso.com'; isDefault = $true }) }) }
+                }
+                '*Overview' { [pscustomobject]@{ enrolledDeviceCount = 20 } }
+                '*Summary' { [pscustomobject]@{ compliantDeviceCount = 9; nonCompliantDeviceCount = 1 } }
+            }
+        }
+
+        Show-InTUITenantHealthSummary
+        $script:Panel | Should -Match 'Contoso'
+        $script:Panel | Should -Match 'contoso\.com'
+        $script:Panel | Should -Match 'Compliance Rate:\s+90%'
+    }
+
+    It 'Should show N/A, not 0%, when compliance data is missing' {
+        Mock Invoke-InTUIGraphRequest { if ($Uri -like '*Overview') { [pscustomobject]@{ enrolledDeviceCount = 20 } } }
+        Show-InTUITenantHealthSummary
+        $script:Panel | Should -Match 'Compliance Rate:\s+N/A'
+    }
+
+    It 'Should warn when nothing loads' {
+        Mock Invoke-InTUIGraphRequest { $null }
+        Show-InTUITenantHealthSummary
+        Should -Invoke Show-InTUIWarning -Times 1 -Exactly
+        $script:Panel | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Tenant profiles' {
+    BeforeEach {
+        foreach ($command in 'Clear-Host', 'Show-InTUIHeader', 'Show-InTUIBreadcrumb', 'Read-InTUIKey', 'Show-InTUIInfo', 'Show-InTUISuccess', 'Disconnect-MgGraph') { Mock $command { } }
+        $script:TenantProfilePath = Join-Path $TestDrive "$([guid]::NewGuid()).json"
+        $script:Connected = $true
+        $script:TenantId = 't1'
+        $script:Account = 'a1'
+        $script:CloudEnvironment = 'Global'
+    }
+
+    It 'Should save the first profile, switch to another, and update it' {
+        Mock Read-InTUITextInput { 'One' }
+        Mock Show-InTUIMenu { 'Save Current Tenant' }
+        Show-InTUITenantSwitcher
+        @(Get-InTUITenantProfiles).Label | Should -Be 'One'
+
+        $script:TenantId = 't2'
+        Mock Connect-InTUI { $script:TenantId = $TenantId; $script:Account = 'new'; $true }
+        Mock Show-InTUIMenu { $Choices[0] }
+        Show-InTUITenantSwitcher
+        Should -Invoke Connect-InTUI -Times 1 -Exactly -ParameterFilter { $TenantId -eq 't1' }
+        @(Get-InTUITenantProfiles).Account | Should -Be 'new'
+    }
+
+    It 'Should do nothing on Back' {
+        Mock Connect-InTUI { }
+        Mock Show-InTUIMenu { 'Back' }
+        Show-InTUITenantSwitcher | Should -BeNullOrEmpty
+        Should -Invoke Connect-InTUI -Times 0 -Exactly
+    }
+}
+
+Describe 'Log location' {
+    It 'Should create the log in the InTUI folder, not in the current one' {
+        $script:LogDirectory = Join-Path $TestDrive 'logs'
+        $work = New-Item (Join-Path $TestDrive 'work') -ItemType Directory
+        Push-Location $work
+        try {
+            Initialize-InTUILog
+            Split-Path $script:LogFilePath | Should -Be $script:LogDirectory
+            Test-Path $script:LogFilePath | Should -BeTrue
+            @(Get-ChildItem $work).Count | Should -Be 0
+        }
+        finally {
+            Pop-Location
+            $script:LogFilePath = $null
+        }
+    }
+
+    It 'Should default to .intui_logs in the user profile' {
+        & { . "$ProjectRoot/Private/Logging.ps1"; $script:LogDirectory } | Should -Be (Join-Path $HOME '.intui_logs')
+    }
+}

@@ -84,6 +84,8 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/UIHelpers.ps1"
     . "$ProjectRoot/Private/InputPrompt.ps1"
     . "$ProjectRoot/Private/RenderMenuBox.ps1"
+    . "$ProjectRoot/Private/MenuClassic.ps1"
+    . "$ProjectRoot/Private/ConnectionWizard.ps1"
     . "$ProjectRoot/Private/MenuArrowSingle.ps1"
     . "$ProjectRoot/Private/MenuArrowMulti.ps1"
     . "$ProjectRoot/Private/GraphAuthMode.ps1"
@@ -100,6 +102,7 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/GlobalSearch.ps1"
 
     . "$ProjectRoot/Views/Apps.ps1"
+    . "$ProjectRoot/Views/AppProtection.ps1"
     . "$ProjectRoot/Views/CompliancePolicies.ps1"
     . "$ProjectRoot/Views/ConditionalAccess.ps1"
     . "$ProjectRoot/Views/Dashboard.ps1"

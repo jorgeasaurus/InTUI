@@ -71,7 +71,7 @@ function Connect-InTUI {
         # If connecting via saved profile, route to tenant switcher logic
         if ($wizardResult.FromProfile) {
             $selectedProfile = $wizardResult.Profile
-            Disconnect-MgGraph -ErrorAction SilentlyContinue
+            $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
             $script:Connected = $false
             $connected = Connect-InTUI -TenantId $selectedProfile.TenantId -Environment $selectedProfile.Environment
             if ($connected) {

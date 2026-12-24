@@ -367,10 +367,12 @@ function Show-InTUIAppDetail {
             'View Assignments',
             'Create Assignment',
             'View Device Install Status',
-            'View User Install Status',
-            '─────────────',
-            'Back to Apps'
+            'View User Install Status'
         )
+        if ($app.'@odata.type' -match 'win32') {
+            $actionChoices += 'View Dependencies & Supersedence'
+        }
+        $actionChoices += '─────────────', 'Back to Apps'
 
         $action = Show-InTUIMenu -Title "[green]App Actions[/]" -Choices $actionChoices
 
@@ -388,6 +390,9 @@ function Show-InTUIAppDetail {
             }
             'View User Install Status' {
                 Show-InTUIAppUserStatus -AppId $AppId -AppName $app.displayName
+            }
+            'View Dependencies & Supersedence' {
+                Show-InTUIWin32AppDependencies -AppId $AppId -AppName $app.displayName
             }
             'Back to Apps' {
                 $exitDetail = $true
