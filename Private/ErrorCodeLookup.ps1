@@ -211,7 +211,7 @@ function Get-InTUIErrorCodeInfo {
         # Try to interpret as a decimal and convert to hex
         $parsed = 0
         if ([int64]::TryParse($normalized, [ref]$parsed)) {
-            $normalized = '0x{0:X8}' -f $parsed
+            $normalized = Format-InTUIErrorCode -ErrorCode $parsed
         }
         else {
             $normalized = "0x$normalized"

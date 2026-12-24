@@ -96,7 +96,7 @@ function Show-InTUIConditionalAccessPolicyList {
         $choiceMap = Get-InTUIChoiceMap -Choices $policyChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count
+        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink)
         $selection = Show-InTUIMenu -Title "[DeepSkyBlue1]Select a policy[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
@@ -349,7 +349,7 @@ function Show-InTUINamedLocationList {
         $choiceMap = Get-InTUIChoiceMap -Choices $locationChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $locations.TotalCount -Showing $locations.Results.Count
+        Show-InTUIStatusBar -Total $locations.TotalCount -Showing $locations.Results.Count -HasMore:([bool]$locations.NextLink)
 
         $selection = Show-InTUIMenu -Title "[DeepSkyBlue1]Select a named location[/]" -Choices $menuChoices
 

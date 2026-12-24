@@ -86,7 +86,7 @@ function Show-InTUIDeviceScriptList {
         $choiceMap = Get-InTUIChoiceMap -Choices $scriptChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $scripts.TotalCount -Showing $scripts.Results.Count
+        Show-InTUIStatusBar -Total $scripts.TotalCount -Showing $scripts.Results.Count -HasMore:([bool]$scripts.NextLink)
 
         $selection = Show-InTUIMenu -Title "[yellow]Select a script[/]" -Choices $menuChoices
 
@@ -181,8 +181,8 @@ function Show-InTUIDeviceScriptDetail {
 
         # Run state summary panel
         $runStateList = if ($runStates.value) { @($runStates.value) } else { @() }
-        $succeeded = @($runStateList | Where-Object { $_.resultMessage -eq '' -or $_.errorCode -eq 0 }).Count
-        $failed = @($runStateList | Where-Object { $_.errorCode -ne 0 -and $null -ne $_.errorCode }).Count
+        $succeeded = @($runStateList | Where-Object { $_.runState -eq 'success' }).Count
+        $failed = @($runStateList | Where-Object { $_.runState -in 'fail', 'scriptError' }).Count
         $pending = $runStateList.Count - $succeeded - $failed
 
         $runSummaryContent = @"
@@ -256,13 +256,13 @@ function Show-InTUIDeviceScriptRunStates {
             $state.managedDevice.deviceName
         } else { 'N/A' }
 
-        $stateColor = switch ($state.resultMessage) {
-            { $state.errorCode -eq 0 }  { 'green' }
-            { $state.errorCode -ne 0 }  { 'red' }
-            default                      { 'yellow' }
-        }
 
-        $statusText = if ($state.errorCode -eq 0) { 'Succeeded' } elseif ($state.errorCode) { 'Failed' } else { 'Pending' }
+        $statusText, $stateColor = switch ($state.runState) {
+            'success'                         { 'Succeeded', 'green' }
+            { $_ -in 'fail', 'scriptError' }  { 'Failed', 'red' }
+            'notApplicable'                   { 'Not applicable', 'grey' }
+            default                           { 'Pending', 'yellow' }
+        }
         $resultMsg = if ($state.resultMessage) { $state.resultMessage.Substring(0, [Math]::Min(80, $state.resultMessage.Length)) } else { 'N/A' }
 
         $rows += , @(
@@ -316,7 +316,7 @@ function Show-InTUIDeviceScriptContent {
 
     Write-InTUILog -Message "Viewing script content" -Context @{ ScriptId = $ScriptId; ScriptName = $ScriptName }
 
-    Show-InTUIPanel -Title "[yellow]Script Content - $ScriptName[/]" -Content $decodedContent -BorderColor Yellow
+    Show-InTUIPanel -Title "[yellow]Script Content - $ScriptName[/]" -Content (ConvertTo-InTUISafeMarkup -Text $decodedContent) -BorderColor Yellow
     Read-InTUIKey
 }
 
@@ -366,7 +366,7 @@ function Show-InTUIRemediationList {
         $choiceMap = Get-InTUIChoiceMap -Choices $remediationChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $remediations.TotalCount -Showing $remediations.Results.Count
+        Show-InTUIStatusBar -Total $remediations.TotalCount -Showing $remediations.Results.Count -HasMore:([bool]$remediations.NextLink)
 
         $selection = Show-InTUIMenu -Title "[yellow]Select a remediation[/]" -Choices $menuChoices
 
@@ -462,9 +462,9 @@ function Show-InTUIRemediationDetail {
         # Run state summary panel
         $runStateList = if ($runStates.value) { @($runStates.value) } else { @() }
         $detectionSuccess = @($runStateList | Where-Object { $_.detectionState -eq 'success' }).Count
-        $detectionFailed = @($runStateList | Where-Object { $_.detectionState -eq 'fail' }).Count
+        $detectionFailed = @($runStateList | Where-Object { $_.detectionState -in 'fail', 'scriptError' }).Count
         $remediationSuccess = @($runStateList | Where-Object { $_.remediationState -eq 'success' }).Count
-        $remediationFailed = @($runStateList | Where-Object { $_.remediationState -eq 'fail' }).Count
+        $remediationFailed = @($runStateList | Where-Object { $_.remediationState -in 'remediationFailed', 'scriptError' }).Count
 
         $runSummaryContent = @"
 [grey]Total Devices:[/]           [white]$($runStateList.Count)[/]
@@ -539,15 +539,18 @@ function Show-InTUIRemediationRunStates {
         } else { 'N/A' }
 
         $detectionColor = switch ($state.detectionState) {
-            'success' { 'green' }
-            'fail'    { 'red' }
-            default   { 'yellow' }
+            'success'     { 'green' }
+            'fail'        { 'red' }
+            'scriptError' { 'red' }
+            default       { 'yellow' }
         }
 
         $remediationColor = switch ($state.remediationState) {
-            'success' { 'green' }
-            'fail'    { 'red' }
-            default   { 'yellow' }
+            'success'           { 'green' }
+            'remediationFailed' { 'red' }
+            'scriptError'       { 'red' }
+            'skipped'           { 'grey' }
+            default             { 'yellow' }
         }
 
         $detectionText = if ($state.detectionState) { $state.detectionState } else { 'N/A' }

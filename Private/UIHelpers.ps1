@@ -184,10 +184,14 @@ function Show-InTUIStatusBar {
         [int]$Showing = 0,
 
         [Parameter()]
-        [string]$FilterText
+        [string]$FilterText,
+
+        [Parameter()]
+        [switch]$HasMore
     )
 
-    $status = "[grey]Showing [white]$Showing[/] of [white]$Total[/] items[/]"
+    $more = if ($HasMore) { ' (more available)' } else { '' }
+    $status = "[grey]Showing [white]$Showing[/] of [white]$Total[/] items$more[/]"
     if ($FilterText) {
         $status += " [grey]| Filter: [yellow]$FilterText[/][/]"
     }
@@ -234,7 +238,7 @@ function Show-InTUIMenu {
 
     if ($result -eq 'Back') {
         # Escape pressed: find a Back/Cancel choice so the caller's switch exits naturally
-        $backChoice = $Choices | Where-Object { $_ -match '^Back' } | Select-Object -Last 1
+        $backChoice = $Choices | Where-Object { $_ -match '^(Back|Cancel)\b' } | Select-Object -Last 1
         return $backChoice  # $null if no back choice exists (e.g. main menu)
     }
     if ($result -is [int] -and $result -ge 0 -and $result -lt $Choices.Count) {
@@ -724,6 +728,59 @@ function Get-InTUIConfigProfileType {
             return @{ Platform = 'Unknown'; FriendlyName = $rawType }
         }
     }
+}
+
+function Get-InTUIPolicyStatusGroup {
+    <#
+    .SYNOPSIS
+        Groups a Graph complianceStatus value for summaries and colors.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string]$Status
+    )
+
+    switch ($Status) {
+        { $_ -in 'compliant', 'remediated', 'succeeded' } { return @{ Name = 'Succeeded'; Color = 'green' } }
+        { $_ -in 'nonCompliant', 'error', 'failed' }      { return @{ Name = 'Failed'; Color = 'red' } }
+        'conflict'                                        { return @{ Name = 'Conflict'; Color = 'orange1' } }
+        { $_ -in 'notApplicable', 'notAssigned' }         { return @{ Name = 'NotApplicable'; Color = 'grey' } }
+        default                                           { return @{ Name = 'Pending'; Color = 'yellow' } }
+    }
+}
+
+function Get-InTUIPolicyStatusSummary {
+    <#
+    .SYNOPSIS
+        Counts Graph complianceStatus values and returns the counts with panel content.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowEmptyCollection()]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string[]]$Status = @()
+    )
+
+    if ($null -eq $Status) { $Status = @() }
+
+    $counts = @{ Total = @($Status).Count; Succeeded = 0; Failed = 0; Conflict = 0; NotApplicable = 0; Pending = 0 }
+    foreach ($value in @($Status)) {
+        $counts[(Get-InTUIPolicyStatusGroup -Status $value).Name]++
+    }
+
+    $counts.Content = @"
+[grey]Total Devices:[/]    [white]$($counts.Total)[/]
+[green]Succeeded:[/]        $($counts.Succeeded)
+[red]Failed:[/]           $($counts.Failed)
+[orange1]Conflict:[/]         $($counts.Conflict)
+[yellow]Pending:[/]          $($counts.Pending)
+[grey]Not Applicable:[/]   $($counts.NotApplicable)
+"@
+
+    return $counts
 }
 
 function Protect-InTUIMarkup {

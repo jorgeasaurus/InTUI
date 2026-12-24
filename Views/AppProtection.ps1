@@ -108,7 +108,7 @@ function Show-InTUIAppProtectionPolicyList {
         $choiceMap = Get-InTUIChoiceMap -Choices $policyChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count
+        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink)
 
         $selection = Show-InTUIMenu -Title "[green]Select a policy[/]" -Choices $menuChoices
 
@@ -303,7 +303,7 @@ function Show-InTUIVppTokenList {
             $expiresColor = 'grey'
             if ($token.expirationDateTime) {
                 try {
-                    $expDate = [DateTime]::Parse($token.expirationDateTime)
+                    $expDate = ConvertTo-InTUIUtcDateTime -Value $token.expirationDateTime
                     $daysUntilExpiry = ($expDate - [DateTime]::UtcNow).TotalDays
                     if ($daysUntilExpiry -le 30) {
                         $expiresColor = 'red'
@@ -320,7 +320,7 @@ function Show-InTUIVppTokenList {
         $choiceMap = Get-InTUIChoiceMap -Choices $tokenChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $tokens.TotalCount -Showing $tokens.Results.Count
+        Show-InTUIStatusBar -Total $tokens.TotalCount -Showing $tokens.Results.Count -HasMore:([bool]$tokens.NextLink)
 
         $selection = Show-InTUIMenu -Title "[green]Select a VPP token[/]" -Choices $menuChoices
 
@@ -377,7 +377,7 @@ function Show-InTUIVppTokenDetail {
         $expirationWarning = ''
         if ($token.expirationDateTime) {
             try {
-                $expDate = [DateTime]::Parse($token.expirationDateTime)
+                $expDate = ConvertTo-InTUIUtcDateTime -Value $token.expirationDateTime
                 $daysUntilExpiry = ($expDate - [DateTime]::UtcNow).TotalDays
                 if ($daysUntilExpiry -le 30 -and $daysUntilExpiry -gt 0) {
                     $expirationWarning = "`n[red]WARNING: Token expires in $([math]::Floor($daysUntilExpiry)) days![/]"

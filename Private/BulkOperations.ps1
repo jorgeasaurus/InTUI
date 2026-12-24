@@ -17,7 +17,7 @@ function Export-InTUIToCSV {
 
     $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
     $suggestedName = "${DefaultFileName}_${timestamp}.csv"
-    $exportPath = Read-InTUITextInput -Message "[blue]Export path[/]" -DefaultAnswer "$PWD/$suggestedName"
+    $exportPath = Read-InTUITextInput -Message "[blue]Export path[/]" -DefaultAnswer (Join-Path $script:InTUIConfig.DefaultExportPath $suggestedName)
 
     if (-not $exportPath) { return }
 

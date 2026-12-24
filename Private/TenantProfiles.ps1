@@ -14,7 +14,7 @@ function Get-InTUITenantProfiles {
 
     try {
         $content = Get-Content $script:TenantProfilePath -Raw | ConvertFrom-Json
-        return @($content)
+        return @($content | Where-Object { $_ })
     }
     catch {
         Write-InTUILog -Level 'WARN' -Message "Failed to load tenant profiles: $($_.Exception.Message)"
@@ -61,7 +61,7 @@ function Save-InTUITenantProfile {
     }
 
     try {
-        $profiles | ConvertTo-Json -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
+        ConvertTo-Json -InputObject @($profiles) -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
         Write-InTUILog -Message "Tenant profile saved" -Context @{ Label = $Label; TenantId = $script:TenantId }
         Show-InTUISuccess "Profile '$Label' saved."
     }
@@ -89,7 +89,7 @@ function Remove-InTUITenantProfile {
     $profiles = @($profiles | Where-Object { -not ($_.TenantId -eq $TenantId -and $_.Environment -eq $Environment) })
 
     try {
-        $profiles | ConvertTo-Json -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
+        ConvertTo-Json -InputObject @($profiles) -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
         Write-InTUILog -Message "Tenant profile removed" -Context @{ TenantId = $TenantId }
     }
     catch {
@@ -156,7 +156,7 @@ function Show-InTUITenantSwitcher {
         if ($connected) {
             $selected.LastUsed = (Get-Date).ToString('yyyy-MM-dd HH:mm')
             $selected.Account = $script:Account
-            $profiles | ConvertTo-Json -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
+            ConvertTo-Json -InputObject @($profiles) -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
         }
     }
 }

@@ -121,7 +121,7 @@ function Show-InTUICompliancePolicyList {
         $choiceMap = Get-InTUIChoiceMap -Choices $policyChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $filteredResults.Count -Showing $filteredResults.Count -FilterText ($PlatformFilter ?? $SearchTerm)
+        Show-InTUIStatusBar -Total $filteredResults.Count -Showing $filteredResults.Count -FilterText ($PlatformFilter ? $PlatformFilter : $SearchTerm)
 
         $selection = Show-InTUIMenu -Title "[cyan]Select a policy[/]" -Choices $menuChoices
 

@@ -66,12 +66,21 @@ function Export-InTUIData {
     }
 
     if ($selectFields) { $params['Select'] = $selectFields }
-    if ($Filter) { $params['Filter'] = $Filter }
+    if ($Filter) {
+        # The filter goes into a URI. '%' is left alone so that encoded filters keep working.
+        $params['Filter'] = $Filter.Replace('&', '%26').Replace('#', '%23').Replace('+', '%2B')
+    }
 
     Write-InTUILog -Message "Non-interactive export" -Context @{ Type = $Type; Format = $Format; Filter = $Filter }
 
     $allResults = [System.Collections.Generic.List[object]]::new()
-    $response = Get-InTUIPagedResults @params -PageSize 999
+    $script:LastGraphError = $null
+    $response = Get-InTUIPagedResults @params -PageSize 999 -NoCache
+
+    if ($script:LastGraphError) {
+        Write-Error "Export of $Type failed: $($script:LastGraphError.Message)"
+        return
+    }
 
     if ($null -eq $response -or $response.Results.Count -eq 0) {
         Write-Warning "No data found for type '$Type'."
@@ -84,9 +93,10 @@ function Export-InTUIData {
 
     $nextLink = $response.NextLink
     while ($nextLink) {
-        $nextResponse = Invoke-InTUIGraphRequest -Uri $nextLink -Method GET
+        $nextResponse = Invoke-InTUIGraphRequest -Uri $nextLink -Method GET -NoCache
         if (-not $nextResponse) {
-            break
+            Write-Error "Export of $Type stopped after $($allResults.Count) items, nothing was written: $($script:LastGraphError.Message)"
+            return
         }
         if ($nextResponse -and $nextResponse.value) {
             $allResults.AddRange(@($nextResponse.value))
@@ -106,7 +116,7 @@ function Export-InTUIData {
             }
         }
         'JSON' {
-            $json = $allResults | ConvertTo-Json -Depth 10
+            $json = ConvertTo-Json -InputObject $allResults -Depth 10
             if ($OutputPath) {
                 $json | Set-Content -Path $OutputPath -Encoding UTF8
             }

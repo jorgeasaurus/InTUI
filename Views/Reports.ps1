@@ -95,7 +95,7 @@ function Show-InTUIStaleDevicesReport {
 
     $rows = @()
     foreach ($device in $devices.Results) {
-        $daysSinceSync = ([DateTime]::UtcNow - [DateTime]::Parse($device.lastSyncDateTime)).Days
+        $daysSinceSync = ([DateTime]::UtcNow - (ConvertTo-InTUIUtcDateTime -Value $device.lastSyncDateTime)).Days
         $lastSync = Format-InTUIDate -DateString $device.lastSyncDateTime
 
         $compColor = switch ($device.complianceState) {
@@ -116,7 +116,7 @@ function Show-InTUIStaleDevicesReport {
         )
     }
 
-    Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText "Stale > $days days"
+    Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText "Stale > $days days" -HasMore:([bool]$devices.NextLink)
 
     Show-InTUISortableTable -Title "Stale Devices Report" -Columns @('Device Name', 'OS', 'Last Sync', 'Days Since Sync', 'User', 'Compliance') -Rows $rows -BorderColor DarkOrange
 }
@@ -159,7 +159,7 @@ function Show-InTUIAppInstallFailures {
         $choiceMap = Get-InTUIChoiceMap -Choices $appChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count
+        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count -HasMore:([bool]$apps.NextLink)
 
         $selection = Show-InTUIMenu -Title "[DarkOrange]Select an app to check failures[/]" -Choices $menuChoices
 
@@ -234,7 +234,7 @@ function Show-InTUIAppFailureDetail {
                 (Format-InTUIDate -DateString $status.lastSyncDateTime)
             )
             $errorHex = if ($status.errorCode) {
-                '0x{0:X8}' -f [int64]$status.errorCode
+                Format-InTUIErrorCode -ErrorCode $status.errorCode
             } else { 'N/A' }
             $failureChoices += "[white]$(ConvertTo-InTUISafeMarkup -Text ($status.deviceName ?? 'N/A'))[/] [grey]| $errorHex[/]"
         }
@@ -256,7 +256,7 @@ function Show-InTUIAppFailureDetail {
             if ($null -ne $idx -and $idx -lt $failures.Count) {
                 $failureStatus = $failures[$idx]
                 $errorHex = if ($failureStatus.errorCode) {
-                    '0x{0:X8}' -f [int64]$failureStatus.errorCode
+                    Format-InTUIErrorCode -ErrorCode $failureStatus.errorCode
                 } else { 'N/A' }
 
                 $errorInfo = Get-InTUIErrorCodeInfo -ErrorCode $errorHex
@@ -543,7 +543,7 @@ function Show-InTUIStaleUsersReport {
     foreach ($user in $users.Results) {
         $lastSignIn = $user.signInActivity.lastSignInDateTime
         $daysSince = if ($lastSignIn) {
-            ([DateTime]::UtcNow - [DateTime]::Parse($lastSignIn)).Days
+            ([DateTime]::UtcNow - (ConvertTo-InTUIUtcDateTime -Value $lastSignIn)).Days
         } else { 'Never' }
 
         $formattedDate = Format-InTUIDate -DateString $lastSignIn
@@ -558,7 +558,7 @@ function Show-InTUIStaleUsersReport {
         )
     }
 
-    Show-InTUIStatusBar -Total $users.TotalCount -Showing $users.Results.Count -FilterText "Stale > $days days"
+    Show-InTUIStatusBar -Total $users.TotalCount -Showing $users.Results.Count -FilterText "Stale > $days days" -HasMore:([bool]$users.NextLink)
 
     Show-InTUISortableTable -Title "Stale Users Report" -Columns @('Display Name', 'UPN', 'Last Sign-In', 'Days Since', 'Licenses') -Rows $rows -BorderColor DarkOrange
 }

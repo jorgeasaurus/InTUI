@@ -150,7 +150,7 @@ function Show-InTUIDeviceList {
         $choiceMap = Get-InTUIChoiceMap -Choices $deviceChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText ($OSFilter ?? $SearchTerm)
+        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText ($OSFilter ? $OSFilter : $SearchTerm) -HasMore:([bool]$devices.NextLink)
 
         $selection = Show-InTUIMenu -Title "[blue]Select a device[/]" -Choices $menuChoices
 
@@ -529,32 +529,36 @@ function Show-InTUIComplianceOverview {
     Show-InTUIBreadcrumb -Path @('Home', 'Devices', 'Compliance Overview')
 
     $complianceData = Show-InTUILoading -Title "[blue]Loading compliance data...[/]" -ScriptBlock {
-        Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDeviceOverview' -Beta
+        @{
+            Overview   = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDeviceOverview' -Beta
+            Compliance = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicyDeviceStateSummary' -Beta
+        }
     }
 
-    if ($null -eq $complianceData) {
+    if ($null -eq $complianceData.Overview -and $null -eq $complianceData.Compliance) {
         Show-InTUIWarning "Could not load compliance data."
         Read-InTUIKey
         return
     }
 
     # Calculate totals for progress bars
-    $compSum = $complianceData.deviceCompliancePolicyDeviceStateSummary
+    $overview = $complianceData.Overview
+    $compSum = $complianceData.Compliance
     $totalCompliance = ([int]($compSum.compliantDeviceCount ?? 0)) + ([int]($compSum.nonCompliantDeviceCount ?? 0)) +
-                       ([int]($compSum.inGracePeriodCount ?? 0)) + ([int]($compSum.errorCount ?? 0))
+                       ([int]($compSum.inGracePeriodCount ?? 0)) + ([int]($compSum.errorDeviceCount ?? 0))
 
     $compPercent = if ($totalCompliance -gt 0) { [Math]::Round(([int]($compSum.compliantDeviceCount ?? 0) / $totalCompliance) * 100, 1) } else { 0 }
     $compBar = Get-InTUIProgressBar -Percentage $compPercent -Width 30
 
-    $osSum = $complianceData.deviceOperatingSystemSummary
+    $osSum = $overview.deviceOperatingSystemSummary
 
     $content = @"
 [bold white]Device Compliance Overview[/]
 
 --- [grey dim]Enrollment Summary[/] ---
-[grey]- Total Enrolled:[/]      [white bold]$($complianceData.enrolledDeviceCount ?? 'N/A')[/]
-[grey]- MDM Enrolled:[/]        [white bold]$($complianceData.mdmEnrolledCount ?? 'N/A')[/]
-[grey]- Dual Enrolled:[/]       [white bold]$($complianceData.dualEnrolledDeviceCount ?? 'N/A')[/]
+[grey]- Total Enrolled:[/]      [white bold]$($overview.enrolledDeviceCount ?? 'N/A')[/]
+[grey]- MDM Enrolled:[/]        [white bold]$($overview.mdmEnrolledCount ?? 'N/A')[/]
+[grey]- Dual Enrolled:[/]       [white bold]$($overview.dualEnrolledDeviceCount ?? 'N/A')[/]
 
 --- [grey dim]Compliance Status[/] ---
 $compBar [white]$compPercent%[/] compliant
@@ -562,8 +566,8 @@ $compBar [white]$compPercent%[/] compliant
 [green]-[/] Compliant          [white bold]$($compSum.compliantDeviceCount ?? 'N/A')[/]
 [red]-[/] Non-compliant      [white bold]$($compSum.nonCompliantDeviceCount ?? 'N/A')[/]
 [yellow]-[/] In Grace Period    [white bold]$($compSum.inGracePeriodCount ?? 'N/A')[/]
-[grey]-[/] Not Evaluated      [white bold]$($compSum.notEvaluatedDeviceCount ?? 'N/A')[/]
-[red]-[/] Error              [white bold]$($compSum.errorCount ?? 'N/A')[/]
+[grey]-[/] Not Evaluated      [white bold]$($compSum.unknownDeviceCount ?? 'N/A')[/]
+[red]-[/] Error              [white bold]$($compSum.errorDeviceCount ?? 'N/A')[/]
 [orange1]-[/] Conflict           [white bold]$($compSum.conflictDeviceCount ?? 'N/A')[/]
 
 --- [grey dim]OS Distribution[/] ---
@@ -600,24 +604,22 @@ $compBar [white]$compPercent%[/] compliant
     }
 }
 
-function Get-InTUIThreatLevelDisplay {
+function Get-InTUIDefenderStateDisplay {
     <#
     .SYNOPSIS
-        Returns color-coded threat level display.
+        Returns a color-coded windowsProtectionState deviceState.
     #>
     [CmdletBinding()]
     param(
         [Parameter()]
-        [string]$ThreatLevel
+        [string]$State
     )
 
-    switch ($ThreatLevel) {
-        'none'     { return "[green]None[/]" }
-        'low'      { return "[yellow]Low[/]" }
-        'medium'   { return "[orange1]Medium[/]" }
-        'high'     { return "[red]High[/]" }
-        'severe'   { return "[red bold]Severe[/]" }
-        default    { return "[grey]$($ThreatLevel ?? 'Unknown')[/]" }
+    switch -Wildcard ($State) {
+        ''           { return '[grey]Unknown[/]' }
+        'clean'      { return '[green]Clean[/]' }
+        '*critical*' { return '[red bold]Critical[/]' }
+        default      { return "[yellow]$State[/]" }
     }
 }
 
@@ -633,13 +635,12 @@ function Show-InTUIDefenderPanel {
     )
 
     # Fetch Windows protection state
-    $protectionState = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices/$DeviceId`?`$select=windowsProtectionState" -Beta
+    $defender = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices/$DeviceId/windowsProtectionState" -Beta -SuppressErrorOutput
 
-    if (-not $protectionState.windowsProtectionState) {
+    if ($null -eq $defender -or $defender -is [bool]) {
         return  # No Defender data available
     }
 
-    $defender = $protectionState.windowsProtectionState
 
     $rtpStatus = if ($defender.realTimeProtectionEnabled) { "[green]Enabled[/]" } else { "[red]Disabled[/]" }
     $malwareStatus = if ($defender.malwareProtectionEnabled) { "[green]Enabled[/]" } else { "[red]Disabled[/]" }
@@ -648,13 +649,13 @@ function Show-InTUIDefenderPanel {
     $fullScanRequired = if ($defender.fullScanRequired) { "[yellow]Yes[/]" } else { "[green]No[/]" }
     $signatureOutOfDate = if ($defender.signatureUpdateOverdue) { "[red]Yes[/]" } else { "[green]No[/]" }
 
-    $threatLevel = Get-InTUIThreatLevelDisplay -ThreatLevel $defender.deviceThreatState
+    $healthState = Get-InTUIDefenderStateDisplay -State $defender.deviceState
 
     $defenderContent = @"
 [grey]Real-Time Protection:[/]     $rtpStatus
 [grey]Malware Protection:[/]       $malwareStatus
 [grey]Network Inspection:[/]       $networkStatus
-[grey]Device Threat Level:[/]      $threatLevel
+[grey]Device Health:[/]            $healthState
 [grey]Reboot Required:[/]          $rebootRequired
 [grey]Full Scan Required:[/]       $fullScanRequired
 [grey]Signatures Outdated:[/]      $signatureOutOfDate

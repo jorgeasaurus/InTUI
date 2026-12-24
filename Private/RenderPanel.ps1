@@ -81,16 +81,21 @@ function Split-InTUIPanelContentLine {
 
     $style = $null
     $textToWrap = $plainText
-    if ($Line -match '^\[(?<Style>[^\]]+)\](?<Text>.*)\[/\]$') {
-        $style = $Matches.Style
-        $textToWrap = $Matches.Text
+    if ($Line -match "^(?<Tag>$script:MarkupTagPattern)(?<Text>.*)\[/\]$") {
+        $tag = $Matches.Tag
+        $innerText = $Matches.Text
+        # Only one enclosing tag can be carried over to every wrapped line
+        if ($innerText -notmatch "(?<!\[)$script:MarkupTagPattern|(?<!\[)\[/\]") {
+            $style = $tag
+            $textToWrap = Strip-InTUIMarkup -Text $innerText
+        }
     }
 
     $wrappedLines = [System.Collections.Generic.List[object]]::new()
     foreach ($wrappedText in (Split-InTUIPlainTextByDisplayWidth -Text $textToWrap -Width $Width)) {
         $displayText = $wrappedText
         if ($null -ne $style) {
-            $displayText = ConvertFrom-InTUIMarkup -Text "[$style]$wrappedText[/]"
+            $displayText = ConvertFrom-InTUIMarkup -Text "$style$(Protect-InTUIMarkup -Text $wrappedText)[/]"
         }
 
         $wrappedLines.Add([pscustomobject]@{

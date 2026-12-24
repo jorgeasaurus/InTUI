@@ -14,7 +14,7 @@ function Initialize-InTUIHistory {
     if (Test-Path $script:HistoryPath) {
         try {
             $data = Get-Content $script:HistoryPath -Raw | ConvertFrom-Json
-            $script:NavigationHistory = @($data)
+            $script:NavigationHistory = @($data | Where-Object { $_ })
             Write-InTUILog -Message "Navigation history loaded" -Context @{ Count = $script:NavigationHistory.Count }
         }
         catch {

@@ -131,6 +131,12 @@ function Get-InTUIColorPalette {
     return $palette
 }
 
+$script:MarkupStyleNames = @(
+    'blue', 'green', 'red', 'yellow', 'cyan', 'cyan1', 'grey', 'gray', 'white', 'bold', 'dim', 'italic',
+    'deepskyblue1', 'darkorange', 'orange1', 'steelblue1_1', 'orange', 'mauve', 'teal', 'peach'
+)
+$script:MarkupTagPattern = '\[\s*(?:{0})(?:\s+(?:{0}))*\s*\]' -f ($script:MarkupStyleNames -join '|')
+
 function ConvertFrom-InTUIMarkup {
     <#
     .SYNOPSIS
@@ -139,7 +145,8 @@ function ConvertFrom-InTUIMarkup {
         Stack-based parser that handles nested tags correctly. Supports: blue, green,
         red, yellow, cyan, grey, white, bold, dim, DeepSkyBlue1, DarkOrange, orange1,
         Cyan1, steelblue1_1, compound tags like [bold white], [white bold], [grey dim].
-        [/] pops the current style and restores the parent.
+        [/] pops the current style and restores the parent. Brackets that hold anything else,
+        such as [Prod] in a policy name, are plain text and are kept.
     #>
     [CmdletBinding()]
     param(
@@ -219,10 +226,14 @@ function ConvertFrom-InTUIMarkup {
                     $key = $part.ToLower()
                     if ($colorMap.ContainsKey($key)) { $ansi += $colorMap[$key] }
                 }
-                if ($ansi) {
-                    $styleStack.Push($ansi) | Out-Null
-                    $buf.Append($ansi) | Out-Null
+                if ("[$tag]" -notmatch "^$script:MarkupTagPattern$") {
+                    # Not a style tag, so the bracket is ordinary text
+                    $buf.Append($ch) | Out-Null
+                    $pos++
+                    continue
                 }
+                $styleStack.Push($ansi) | Out-Null
+                $buf.Append($ansi) | Out-Null
             }
 
             $pos = $close + 1
@@ -266,15 +277,15 @@ function Strip-InTUIMarkup {
     # Remove [tag]...[/] keeping inner content - innermost first, loop until stable
     do {
         $prev = $result
-        $result = [regex]::Replace($result, '\[([^\]\/]+)\]([^\[]*?)\[/\]', '$2')
+        $inner = "(?:(?!$script:MarkupTagPattern|\[/\]).)*"
+        $result = [regex]::Replace($result, "$script:MarkupTagPattern($inner)\[/\]", '$1', 'IgnoreCase, Singleline')
     } while ($result -ne $prev)
 
     # Restore escaped brackets
     $result = $result -replace "`0LBRACKET`0", '['
     $result = $result -replace "`0RBRACKET`0", ']'
 
-    $styleNames = 'blue|green|red|yellow|cyan|cyan1|grey|gray|white|bold|dim|italic|deepskyblue1|darkorange|orange1|steelblue1_1|orange|mauve|teal|peach'
-    $result = [regex]::Replace($result, "\[(?:$styleNames)(?:\s+(?:$styleNames))*\]\s*", '', 'IgnoreCase')
+    $result = [regex]::Replace($result, "$script:MarkupTagPattern\s*", '', 'IgnoreCase')
     $result = $result -replace '\[/\]', ''
 
     return $result

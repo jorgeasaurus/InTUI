@@ -170,7 +170,7 @@ function Show-InTUIAppList {
         $choiceMap = Get-InTUIChoiceMap -Choices $appChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count
+        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count -HasMore:([bool]$apps.NextLink)
 
         $selection = Show-InTUIMenu -Title "[green]Select an app[/]" -Choices $menuChoices
 
@@ -410,13 +410,24 @@ function Select-InTUIGroup {
         [string]$Title = "Select a group"
     )
 
+    $searchTerm = Read-InTUITextInput -Message "[green]Group name starts with[/] [grey](press Enter to list the first 50)[/]"
+    $groupParams = @{ Uri = '/groups'; PageSize = 50; Select = 'id,displayName,description' }
+    if (-not [string]::IsNullOrWhiteSpace($searchTerm)) {
+        $groupParams['Filter'] = "startswith(displayName,'$(ConvertTo-InTUISafeFilterValue -Value $searchTerm.Trim())')"
+    }
+
     $groups = Show-InTUILoading -Title "[green]Loading groups...[/]" -ScriptBlock {
-        Get-InTUIPagedResults -Uri '/groups' -PageSize 50 -Select 'id,displayName,description'
+        Get-InTUIPagedResults @groupParams
     }
 
     if ($null -eq $groups -or $groups.Results.Count -eq 0) {
         Show-InTUIWarning "No groups found."
+        Read-InTUIKey
         return $null
+    }
+
+    if ($groups.NextLink) {
+        Show-InTUIInfo "Only the first $($groups.Results.Count) matching groups are listed."
     }
 
     $groupChoices = @()
@@ -529,19 +540,23 @@ function New-InTUIMobileAppAssignmentRequestBody {
         [hashtable]$Assignment
     )
 
-    $existingAssignmentsResponse = Invoke-InTUIGraphRequest -Uri "/deviceAppManagement/mobileApps/$AppId/assignments" -Beta
-    if ($null -eq $existingAssignmentsResponse) {
-        return $null
-    }
+    # The assign action replaces the whole set, so an assignment missing here would be deleted.
+    # Read every page, live, and give up if any page fails.
+    $existingAssignments = @()
+    $nextUri = "/deviceAppManagement/mobileApps/$AppId/assignments"
+    while ($nextUri) {
+        $existingAssignmentsResponse = Invoke-InTUIGraphRequest -Uri $nextUri -Beta -NoCache
+        if ($null -eq $existingAssignmentsResponse) {
+            return $null
+        }
 
-    $existingAssignments = if ($existingAssignmentsResponse.value) {
-        @($existingAssignmentsResponse.value)
-    }
-    elseif ($existingAssignmentsResponse -is [array]) {
-        @($existingAssignmentsResponse)
-    }
-    else {
-        @()
+        if ($existingAssignmentsResponse.value) {
+            $existingAssignments += @($existingAssignmentsResponse.value)
+        }
+        elseif ($existingAssignmentsResponse -is [array]) {
+            $existingAssignments += @($existingAssignmentsResponse)
+        }
+        $nextUri = $existingAssignmentsResponse.'@odata.nextLink'
     }
 
     $newTargetSignature = Get-InTUIAssignmentTargetSignature -Target $Assignment.target
@@ -923,7 +938,8 @@ function Invoke-InTUIBulkAppAssignment {
         $appChoices += "$(ConvertTo-InTUISafeMarkup -Text $app.displayName) [grey]($appType)[/]"
     }
 
-    $selectedApps = Show-InTUIMultiSelect -Title "[green]Select apps (Space to select, Enter to confirm)[/]" -Choices $appChoices -PageSize 15
+    $choiceMap = Get-InTUIChoiceMap -Choices $appChoices
+    $selectedApps = @(Show-InTUIMultiSelect -Title "[green]Select apps (Space to select, Enter to confirm)[/]" -Choices $choiceMap.Choices -PageSize 15)
 
     if (-not $selectedApps -or $selectedApps.Count -eq 0) {
         Show-InTUIWarning "No apps selected."
@@ -934,11 +950,9 @@ function Invoke-InTUIBulkAppAssignment {
     # Map selections back to app objects
     $selectedAppObjects = @()
     foreach ($selection in $selectedApps) {
-        for ($i = 0; $i -lt $appChoices.Count; $i++) {
-            if ($appChoices[$i] -eq $selection) {
-                $selectedAppObjects += $apps.Results[$i]
-                break
-            }
+        $idx = $choiceMap.IndexMap[$selection]
+        if ($null -ne $idx) {
+            $selectedAppObjects += $apps.Results[$idx]
         }
     }
 

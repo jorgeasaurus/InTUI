@@ -21,10 +21,24 @@ function Initialize-InTUICache {
     }
 }
 
+function Test-InTUICacheableUri {
+    <#
+    .SYNOPSIS
+        Returns $false for responses that must never be written to disk, such as recovery keys.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [string]$Uri
+    )
+
+    return $Uri -notmatch '/bitlocker/recoveryKeys|/deviceLocalCredentials|/getFileVaultKey'
+}
+
 function Get-InTUICacheKey {
     <#
     .SYNOPSIS
-        Generates a cache key from URI and parameters.
+        Generates a cache key from the signed-in identity, URI and parameters.
     #>
     [CmdletBinding()]
     param(
@@ -35,10 +49,15 @@ function Get-InTUICacheKey {
         [string]$Method = 'GET',
 
         [Parameter()]
-        [switch]$Beta
+        [switch]$Beta,
+
+        [Parameter()]
+        [switch]$All
     )
 
-    $keySource = "$Method|$Uri|$Beta"
+    # Tenant and account keep one connection from being served another connection's data.
+    # -All keeps a complete list apart from its first page.
+    $keySource = "$script:TenantId|$script:Account|$Method|$Uri|$Beta|$All"
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($keySource)
     $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
     $hashString = [BitConverter]::ToString($hash) -replace '-', ''
@@ -62,10 +81,13 @@ function Get-InTUICachedResponse {
         [string]$Method = 'GET',
 
         [Parameter()]
-        [switch]$Beta
+        [switch]$Beta,
+
+        [Parameter()]
+        [switch]$All
     )
 
-    if (-not $script:CacheEnabled) {
+    if (-not $script:CacheEnabled -or -not (Test-InTUICacheableUri -Uri $Uri)) {
         return $null
     }
 
@@ -74,7 +96,7 @@ function Get-InTUICachedResponse {
         return $null
     }
 
-    $cacheKey = Get-InTUICacheKey -Uri $Uri -Method $Method -Beta:$Beta
+    $cacheKey = Get-InTUICacheKey -Uri $Uri -Method $Method -Beta:$Beta -All:$All
     $cacheFile = Join-Path $script:CachePath "$cacheKey.json"
 
     if (-not (Test-Path $cacheFile)) {
@@ -84,7 +106,7 @@ function Get-InTUICachedResponse {
     try {
         $cached = Get-Content $cacheFile -Raw | ConvertFrom-Json
 
-        $cachedTime = [DateTime]::Parse($cached.Timestamp)
+        $cachedTime = ConvertTo-InTUIUtcDateTime -Value $cached.Timestamp
         $age = ([DateTime]::UtcNow - $cachedTime).TotalSeconds
 
         if ($age -gt $script:CacheTTL) {
@@ -119,10 +141,13 @@ function Set-InTUICachedResponse {
         [string]$Method = 'GET',
 
         [Parameter()]
-        [switch]$Beta
+        [switch]$Beta,
+
+        [Parameter()]
+        [switch]$All
     )
 
-    if (-not $script:CacheEnabled) {
+    if (-not $script:CacheEnabled -or -not (Test-InTUICacheableUri -Uri $Uri)) {
         return
     }
 
@@ -133,7 +158,7 @@ function Set-InTUICachedResponse {
 
     Initialize-InTUICache
 
-    $cacheKey = Get-InTUICacheKey -Uri $Uri -Method $Method -Beta:$Beta
+    $cacheKey = Get-InTUICacheKey -Uri $Uri -Method $Method -Beta:$Beta -All:$All
     $cacheFile = Join-Path $script:CachePath "$cacheKey.json"
 
     try {
@@ -158,7 +183,7 @@ function Clear-InTUICache {
     .SYNOPSIS
         Clears cached responses.
     .PARAMETER ExpiredOnly
-        Only remove expired entries.
+        Only remove expired entries, and entries that should never have been cached.
     #>
     [CmdletBinding()]
     param(
@@ -166,7 +191,7 @@ function Clear-InTUICache {
         [switch]$ExpiredOnly
     )
 
-    if (-not (Test-Path $script:CachePath)) {
+    if (-not $script:CachePath -or -not (Test-Path $script:CachePath)) {
         Write-InTUILog -Message "Cache directory does not exist"
         return 0
     }
@@ -180,10 +205,10 @@ function Clear-InTUICache {
         if ($ExpiredOnly) {
             try {
                 $cached = Get-Content $file.FullName -Raw | ConvertFrom-Json
-                $cachedTime = [DateTime]::Parse($cached.Timestamp)
+                $cachedTime = ConvertTo-InTUIUtcDateTime -Value $cached.Timestamp
                 $age = ([DateTime]::UtcNow - $cachedTime).TotalSeconds
 
-                if ($age -le $script:CacheTTL) {
+                if ($age -le $script:CacheTTL -and (Test-InTUICacheableUri -Uri $cached.Uri)) {
                     $shouldRemove = $false
                 }
             }
@@ -232,7 +257,7 @@ function Get-InTUICacheStats {
 
         try {
             $cached = Get-Content $file.FullName -Raw | ConvertFrom-Json
-            $cachedTime = [DateTime]::Parse($cached.Timestamp)
+            $cachedTime = ConvertTo-InTUIUtcDateTime -Value $cached.Timestamp
             $age = ([DateTime]::UtcNow - $cachedTime).TotalSeconds
 
             if ($age -le $script:CacheTTL) {

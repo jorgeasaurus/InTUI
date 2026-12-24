@@ -471,7 +471,7 @@ function Invoke-InTUIGraphRequest {
 
     # Check cache for GET requests
     if ($Method -eq 'GET' -and $script:CacheEnabled -and -not $NoCache) {
-        $cached = Get-InTUICachedResponse -Uri $fullUri -Method $Method -Beta:$Beta
+        $cached = Get-InTUICachedResponse -Uri $fullUri -Method $Method -Beta:$Beta -All:$All
         if ($null -ne $cached) {
             return $cached
         }
@@ -518,7 +518,9 @@ function Invoke-InTUIGraphRequest {
                 }
 
                 Write-InTUILog -Message "Fetching pagination page $pageCount" -Context @{ NextLink = $response.'@odata.nextLink' }
-                $response = Invoke-MgGraphRequest -Uri $response.'@odata.nextLink' -Method GET -OutputType PSObject
+                $pageParams = @{ Uri = $response.'@odata.nextLink'; Method = 'GET'; OutputType = 'PSObject' }
+                if ($Headers) { $pageParams['Headers'] = $Headers }
+                $response = Invoke-MgGraphRequest @pageParams
                 if ($response.value) {
                     $allResults.AddRange(@($response.value))
                 }
@@ -528,7 +530,7 @@ function Invoke-InTUIGraphRequest {
 
             # Cache the paginated results
             if ($script:CacheEnabled -and -not $NoCache) {
-                Set-InTUICachedResponse -Uri $fullUri -Data $allResults -Method $Method -Beta:$Beta
+                Set-InTUICachedResponse -Uri $fullUri -Data $allResults -Method $Method -Beta:$Beta -All
             }
 
             return $allResults
@@ -540,6 +542,11 @@ function Invoke-InTUIGraphRequest {
         # Cache single-page response
         if ($Method -eq 'GET' -and $script:CacheEnabled -and -not $NoCache) {
             Set-InTUICachedResponse -Uri $fullUri -Data $response -Method $Method -Beta:$Beta
+        }
+
+        # A write makes cached reads stale. Report queries use POST but change nothing.
+        if ($Method -ne 'GET' -and $fullUri -notmatch '/deviceManagement/reports/') {
+            $null = Clear-InTUICache
         }
 
         # Return $true for no-content success (e.g., 204) so $null exclusively means error
@@ -598,7 +605,10 @@ function Get-InTUIPagedResults {
         [hashtable]$Headers,
 
         [Parameter()]
-        [switch]$IncludeCount
+        [switch]$IncludeCount,
+
+        [Parameter()]
+        [switch]$NoCache
     )
 
     $queryParams = @()
@@ -634,6 +644,7 @@ function Get-InTUIPagedResults {
     $params = @{ Uri = $fullUri }
     if ($Beta) { $params['Beta'] = $true }
     if ($Headers) { $params['Headers'] = $Headers }
+    if ($NoCache) { $params['NoCache'] = $true }
 
     $response = Invoke-InTUIGraphRequest @params
 
@@ -658,32 +669,97 @@ function Get-InTUIPagedResults {
     }
 }
 
-function ConvertTo-InTUISafeFilterValue {
+function ConvertTo-InTUIUriQueryValue {
     <#
     .SYNOPSIS
-        Escapes a string for safe use inside an OData $filter expression.
+        Percent-encodes the characters that would otherwise end or alter a query option.
     #>
     param([string]$Value)
 
     if ([string]::IsNullOrEmpty($Value)) { return $Value }
-    return $Value -replace "'", "''"
+    return $Value.Replace('%', '%25').Replace('&', '%26').Replace('#', '%23').Replace('+', '%2B')
+}
+
+function ConvertTo-InTUISafeFilterValue {
+    <#
+    .SYNOPSIS
+        Escapes a string for safe use inside an OData $filter expression in a request URI.
+    #>
+    param([string]$Value)
+
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+    return ConvertTo-InTUIUriQueryValue -Value ($Value -replace "'", "''")
+}
+
+function ConvertTo-InTUISafeSearchValue {
+    <#
+    .SYNOPSIS
+        Escapes a string for safe use inside a double-quoted $search clause in a request URI.
+    #>
+    param([string]$Value)
+
+    if ([string]::IsNullOrEmpty($Value)) { return $Value }
+    return ConvertTo-InTUIUriQueryValue -Value ($Value.Replace('\', '\\').Replace('"', '\"'))
+}
+
+function ConvertTo-InTUIUtcDateTime {
+    <#
+    .SYNOPSIS
+        Converts a Graph timestamp to a UTC DateTime, whatever the local culture or time zone.
+    .DESCRIPTION
+        ConvertFrom-Json turns ISO timestamps into DateTime objects. Casting those to string and
+        parsing them again drops the UTC marker and swaps day and month in many cultures.
+    #>
+    [CmdletBinding()]
+    [OutputType([DateTime])]
+    param(
+        [Parameter(Mandatory)]
+        [object]$Value
+    )
+
+    if ($Value -is [DateTimeOffset]) { return $Value.UtcDateTime }
+    if ($Value -is [DateTime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) {
+            return [DateTime]::SpecifyKind($Value, [DateTimeKind]::Utc)
+        }
+        return $Value.ToUniversalTime()
+    }
+
+    $styles = [System.Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
+    return [DateTime]::Parse([string]$Value, [cultureinfo]::InvariantCulture, $styles)
+}
+
+function Format-InTUIErrorCode {
+    <#
+    .SYNOPSIS
+        Formats a signed or unsigned 32-bit error code as 0xXXXXXXXX.
+    #>
+    param([object]$ErrorCode)
+
+    return '0x{0:X8}' -f ([int64]$ErrorCode -band 0xFFFFFFFFL)
 }
 
 function Format-InTUIDate {
     <#
     .SYNOPSIS
-        Formats a date string for display.
+        Formats a Graph timestamp for display. Absolute dates are in UTC.
     #>
-    param([string]$DateString)
+    param([object]$DateString)
 
-    if ([string]::IsNullOrEmpty($DateString)) { return 'N/A' }
+    if ([string]::IsNullOrEmpty([string]$DateString)) { return 'N/A' }
 
     try {
-        $date = [DateTime]::Parse($DateString)
-        $now = [DateTime]::UtcNow
-        $diff = $now - $date
+        $date = ConvertTo-InTUIUtcDateTime -Value $DateString
+        $diff = [DateTime]::UtcNow - $date
 
-        if ($diff.TotalMinutes -lt 60) {
+        # Expiry dates lie ahead; a few minutes ahead is only clock skew
+        if ($diff.TotalMinutes -le -5) {
+            return $date.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
+        }
+        elseif ($diff.TotalMinutes -lt 1) {
+            return '0m ago'
+        }
+        elseif ($diff.TotalMinutes -lt 60) {
             return "$([math]::Floor($diff.TotalMinutes))m ago"
         }
         elseif ($diff.TotalHours -lt 24) {
@@ -693,11 +769,11 @@ function Format-InTUIDate {
             return "$([math]::Floor($diff.TotalDays))d ago"
         }
         else {
-            return $date.ToString('yyyy-MM-dd HH:mm')
+            return $date.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)
         }
     }
     catch {
-        return $DateString
+        return [string]$DateString
     }
 }
 

@@ -75,10 +75,14 @@ function Connect-InTUI {
             $script:Connected = $false
             $connected = Connect-InTUI -TenantId $selectedProfile.TenantId -Environment $selectedProfile.Environment
             if ($connected) {
-                $selectedProfile.LastUsed = (Get-Date).ToString('yyyy-MM-dd HH:mm')
-                $selectedProfile.Account = $script:Account
                 $allProfiles = @(Get-InTUITenantProfiles)
-                $allProfiles | ConvertTo-Json -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
+                foreach ($tenantProfile in $allProfiles) {
+                    if ($tenantProfile.TenantId -eq $selectedProfile.TenantId -and $tenantProfile.Environment -eq $selectedProfile.Environment) {
+                        $tenantProfile.LastUsed = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+                        $tenantProfile.Account = $script:Account
+                    }
+                }
+                ConvertTo-Json -InputObject $allProfiles -Depth 5 | Set-Content $script:TenantProfilePath -Encoding UTF8
             }
             return $connected
         }
@@ -90,6 +94,11 @@ function Connect-InTUI {
         if ($wizardResult.ClientSecret) { $ClientSecret = $wizardResult.ClientSecret }
         if ($wizardResult.UseDeviceCode) { $UseDeviceCode = [switch]$true }
         if ($wizardResult.UseBrowserAuth) { $UseBrowserAuth = [switch]$true }
+    }
+
+    if ($ClientSecret -and -not ($ClientId -and $TenantId)) {
+        Write-Error 'Service principal auth needs TenantId, ClientId and ClientSecret.'
+        return $false
     }
 
     $useClientCredential = $ClientId -and $ClientSecret -and $TenantId

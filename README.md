@@ -45,7 +45,7 @@ Activate and deactivate eligible directory roles from the Security menu. InTUI w
 
 - **Global Search** - Search across devices, apps, users, and groups simultaneously
 - **Navigation History** - Recently visited views for quick re-navigation
-- **Caching** - Local response caching with configurable TTL for faster navigation
+- **Caching** - Local response caching with configurable TTL for faster navigation. The cache is separate per tenant and account, is cleared by any change made in InTUI, and never holds BitLocker recovery keys
 - **Assignment Conflicts** - Detect groups targeted by multiple policies with conflicting settings
 - **Error Code Lookup** - Maps common Intune error codes to descriptions and remediation steps
 
