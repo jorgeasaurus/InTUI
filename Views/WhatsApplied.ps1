@@ -241,6 +241,47 @@ function Show-InTUIDeviceWhatsApplied {
     Read-InTUIKey
 }
 
+function Test-InTUIAssignmentMatch {
+    <#
+    .SYNOPSIS
+        Tests whether a set of assignments applies to a member of the given groups.
+    .DESCRIPTION
+        An exclusion for any of the groups wins over every inclusion, as it does in Intune.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()]
+        [array]$Assignments = @(),
+
+        [Parameter()]
+        [string[]]$GroupIds = @()
+    )
+
+    # Well-known group IDs for All Users / All Devices
+    $everyoneIds = @('acacacac-9df4-4c7d-9d50-4ef0226f57a9', 'adadadad-808e-44e2-905a-0b7873a8a531')
+    $included = $false
+
+    foreach ($assignment in $Assignments) {
+        $target = $assignment.target
+        $isMember = $target.groupId -and ($GroupIds -contains $target.groupId)
+
+        switch ($target.'@odata.type') {
+            '#microsoft.graph.exclusionGroupAssignmentTarget' {
+                if ($isMember) { return $false }
+            }
+            { $_ -in '#microsoft.graph.allLicensedUsersAssignmentTarget', '#microsoft.graph.allDevicesAssignmentTarget' } {
+                $included = $true
+            }
+            default {
+                if ($isMember -or $target.groupId -in $everyoneIds) { $included = $true }
+            }
+        }
+    }
+
+    return $included
+}
+
 function Show-InTUIUserWhatsApplied {
     <#
     .SYNOPSIS
@@ -263,17 +304,17 @@ function Show-InTUIUserWhatsApplied {
 
     $data = Show-InTUILoading -Title "[blue]Loading user assignments...[/]" -ScriptBlock {
         # Get user's group memberships
-        $groups = Invoke-InTUIGraphRequest -Uri "/users/$UserId/memberOf?`$select=id,displayName" -All
+        $groups = Invoke-InTUIGraphRequest -Uri "/users/$UserId/transitiveMemberOf?`$select=id,displayName" -All
 
         # Get configuration policies with assignments
-        $catalogPolicies = Invoke-InTUIGraphRequest -Uri '/deviceManagement/configurationPolicies?$expand=assignments&$top=100' -Beta
-        $legacyPolicies = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceConfigurations?$expand=assignments&$top=100' -Beta
+        $catalogPolicies = Invoke-InTUIGraphRequest -Uri '/deviceManagement/configurationPolicies?$expand=assignments&$top=100' -Beta -All
+        $legacyPolicies = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceConfigurations?$expand=assignments&$top=100' -Beta -All
 
         # Get compliance policies with assignments
-        $compliancePolicies = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicies?$expand=assignments&$top=100' -Beta
+        $compliancePolicies = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicies?$expand=assignments&$top=100' -Beta -All
 
         # Get apps with assignments
-        $apps = Invoke-InTUIGraphRequest -Uri '/deviceAppManagement/mobileApps?$expand=assignments&$top=100' -Beta
+        $apps = Invoke-InTUIGraphRequest -Uri '/deviceAppManagement/mobileApps?$expand=assignments&$top=100' -Beta -All
 
         @{
             Groups             = $groups
@@ -284,39 +325,15 @@ function Show-InTUIUserWhatsApplied {
         }
     }
 
-    $groupIds = @()
-    $groupList = if ($data.Groups -is [array]) { $data.Groups } elseif ($data.Groups.value) { @($data.Groups.value) } else { @() }
-    foreach ($g in $groupList) {
-        $groupIds += $g.id
-    }
-
-    # Well-known group IDs for All Users / All Devices
-    $allUsersId = 'acacacac-9df4-4c7d-9d50-4ef0226f57a9'
-    $allDevicesId = 'adadadad-808e-44e2-905a-0b7873a8a531'
-
-    # Helper: check if any assignment targets this user's groups
-    $matchAssignments = {
-        param($assignments)
-        foreach ($assignment in $assignments) {
-            $target = $assignment.target
-            $type = $target.'@odata.type'
-            if ($type -eq '#microsoft.graph.allLicensedUsersAssignmentTarget' -or $type -eq '#microsoft.graph.allDevicesAssignmentTarget') {
-                return $true
-            }
-            if ($target.groupId -and ($groupIds -contains $target.groupId -or $target.groupId -eq $allUsersId -or $target.groupId -eq $allDevicesId)) {
-                return $true
-            }
-        }
-        return $false
-    }
+    $groupIds = @($data.Groups | Where-Object { $_.id } | ForEach-Object { $_.id })
 
     # Match configuration profiles
     $matchedConfigs = @()
     foreach ($source in @($data.CatalogPolicies, $data.LegacyPolicies)) {
-        $items = if ($source.value) { @($source.value) } else { @() }
+        $items = @($source | Where-Object { $_ })
         foreach ($policy in $items) {
             $assignments = if ($policy.assignments) { @($policy.assignments) } else { @() }
-            if ($assignments.Count -gt 0 -and (& $matchAssignments $assignments)) {
+            if ($assignments.Count -gt 0 -and (Test-InTUIAssignmentMatch -Assignments $assignments -GroupIds $groupIds)) {
                 $matchedConfigs += $policy
             }
         }
@@ -328,7 +345,7 @@ function Show-InTUIUserWhatsApplied {
             $name = $policy.displayName ?? $policy.name ?? 'N/A'
             $configRows += , @(
                 (ConvertTo-InTUISafeMarkup -Text $name),
-                "$(@($policy.assignments).Count) groups"
+                "$(@($policy.assignments).Count) assignments"
             )
         }
         Render-InTUITable -Title "Configuration Profiles ($($matchedConfigs.Count))" -Columns @('Profile Name', 'Assignments') -Rows $configRows -BorderColor Blue
@@ -339,10 +356,10 @@ function Show-InTUIUserWhatsApplied {
 
     # Match compliance policies
     $matchedCompliance = @()
-    $compItems = if ($data.CompliancePolicies.value) { @($data.CompliancePolicies.value) } else { @() }
+    $compItems = @($data.CompliancePolicies | Where-Object { $_ })
     foreach ($policy in $compItems) {
         $assignments = if ($policy.assignments) { @($policy.assignments) } else { @() }
-        if ($assignments.Count -gt 0 -and (& $matchAssignments $assignments)) {
+        if ($assignments.Count -gt 0 -and (Test-InTUIAssignmentMatch -Assignments $assignments -GroupIds $groupIds)) {
             $matchedCompliance += $policy
         }
     }
@@ -352,7 +369,7 @@ function Show-InTUIUserWhatsApplied {
         foreach ($policy in $matchedCompliance) {
             $compRows += , @(
                 (ConvertTo-InTUISafeMarkup -Text ($policy.displayName ?? 'N/A')),
-                "$(@($policy.assignments).Count) groups"
+                "$(@($policy.assignments).Count) assignments"
             )
         }
         Render-InTUITable -Title "Compliance Policies ($($matchedCompliance.Count))" -Columns @('Policy Name', 'Assignments') -Rows $compRows -BorderColor Green
@@ -363,10 +380,10 @@ function Show-InTUIUserWhatsApplied {
 
     # Match apps
     $matchedApps = @()
-    $appItems = if ($data.Apps.value) { @($data.Apps.value) } else { @() }
+    $appItems = @($data.Apps | Where-Object { $_ })
     foreach ($app in $appItems) {
         $assignments = if ($app.assignments) { @($app.assignments) } else { @() }
-        if ($assignments.Count -gt 0 -and (& $matchAssignments $assignments)) {
+        if ($assignments.Count -gt 0 -and (Test-InTUIAssignmentMatch -Assignments $assignments -GroupIds $groupIds)) {
             $matchedApps += $app
         }
     }

@@ -48,7 +48,12 @@ function Start-InTUI {
     )
 
     # Load secrets file if provided
-    if ($SecretsFile -and (Test-Path $SecretsFile)) {
+    if ($SecretsFile -and -not (Test-Path $SecretsFile)) {
+        Write-Error "Secrets file not found: $SecretsFile"
+        return
+    }
+
+    if ($SecretsFile) {
         foreach ($line in Get-Content $SecretsFile) {
             $trimmed = $line.Trim()
             if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
@@ -67,16 +72,26 @@ function Start-InTUI {
     Initialize-InTUILog
     Initialize-InTUIConfig
     Initialize-InTUICache
+    $null = Clear-InTUICache -ExpiredOnly
     Initialize-InTUIHistory
     Write-InTUILog -Message "InTUI starting" -Context @{ Version = $script:InTUIVersion; Environment = $Environment }
 
-    if (-not $SkipConnect) {
-        $context = Get-MgContext -ErrorAction SilentlyContinue
-        if ($context) {
+    $context = Get-MgContext -ErrorAction SilentlyContinue
+
+    # Reuse the current session unless the caller asked for a different tenant, app or cloud
+    $wantsOtherSession = $context -and -not $SkipConnect -and (
+        ($TenantId -and $TenantId -ne $context.TenantId) -or
+        ($ClientId -and $ClientId -ne $context.ClientId) -or
+        ($PSBoundParameters.ContainsKey('Environment') -and $context.Environment -and $Environment -ne $context.Environment)
+    )
+
+    if ($context -or -not $SkipConnect) {
+        if ($context -and -not $wantsOtherSession) {
             $script:Connected = $true
             $script:TenantId = $context.TenantId
             $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context -ClientId $ClientId
             $script:Account = $connectionDisplay.Account
+            $script:ConnectedClientId = $context.ClientId
             $script:ConnectionType = $connectionDisplay.ConnectionType
             if ($context.Environment) {
                 $script:CloudEnvironment = $context.Environment
@@ -93,7 +108,7 @@ function Start-InTUI {
             }
         }
         else {
-            $hasDirectParams = $TenantId -or $ClientId -or $ClientSecret
+            $hasDirectParams = $wantsOtherSession -or $TenantId -or $ClientId -or $ClientSecret
             if ($hasDirectParams) {
                 $params = @{ Environment = $Environment }
                 if ($TenantId) { $params['TenantId'] = $TenantId }
@@ -139,7 +154,7 @@ function Start-InTUI {
             }
             @{
                 Title = 'Session'
-                Items = @('Refresh Dashboard', 'Current Graph Scopes', 'Switch Tenant', 'Switch Cloud Environment', 'Help', 'Exit')
+                Items = @('Refresh Dashboard', 'Current Graph Scopes', 'Tenant Health', 'Tenant Profiles', 'Switch Tenant', 'Switch Cloud Environment', 'Help', 'Exit')
             }
         )
 
@@ -243,19 +258,28 @@ function Start-InTUI {
             }
             'Refresh Dashboard' {
                 Write-InTUILog -Message "Refreshing dashboard"
+                $null = Clear-InTUICache
                 continue
             }
             'Current Graph Scopes' {
                 Write-InTUILog -Message "Showing current Graph scopes"
                 Show-InTUIGraphScopes
             }
+            'Tenant Health' {
+                Write-InTUILog -Message "Opening Tenant Health"
+                Show-InTUITenantHealthSummary
+            }
+            'Tenant Profiles' {
+                Write-InTUILog -Message "Opening Tenant Profiles"
+                Show-InTUITenantSwitcher
+            }
             'Switch Tenant' {
                 $newTenant = Read-InTUITextInput -Message "[blue]Enter Tenant ID or domain[/]"
                 if ($newTenant) {
                     Write-InTUILog -Message "Switching tenant" -Context @{ NewTenant = $newTenant }
-                    Disconnect-MgGraph -ErrorAction SilentlyContinue
+                    $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
                     $script:Connected = $false
-                    Connect-InTUI -TenantId $newTenant -Environment $script:CloudEnvironment
+                    $null = Connect-InTUI -TenantId $newTenant -Environment $script:CloudEnvironment
                 }
             }
             'Switch Cloud Environment' {
@@ -278,9 +302,9 @@ function Start-InTUI {
                     }
                     if ($selectedEnv -and $selectedEnv -ne $script:CloudEnvironment) {
                         Write-InTUILog -Message "Switching cloud environment" -Context @{ From = $script:CloudEnvironment; To = $selectedEnv }
-                        Disconnect-MgGraph -ErrorAction SilentlyContinue
+                        $null = Disconnect-MgGraph -ErrorAction SilentlyContinue
                         $script:Connected = $false
-                        Connect-InTUI -Environment $selectedEnv
+                        $null = Connect-InTUI -Environment $selectedEnv
                     }
                 }
             }

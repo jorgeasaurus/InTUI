@@ -48,7 +48,7 @@ $InTUITestBootstrap = {
     $script:GraphBetaUrl = $script:CloudEnvironments['Global'].GraphBetaUrl
 
     function Invoke-MgGraphRequest {
-        param($Uri, $Method, $OutputType, $Body, $ContentType)
+        param($Uri, $Method, $OutputType, $Body, $ContentType, $Headers)
         return @{ value = @() }
     }
 
@@ -83,9 +83,18 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/Logging.ps1"
     . "$ProjectRoot/Private/UIHelpers.ps1"
     . "$ProjectRoot/Private/InputPrompt.ps1"
+    . "$ProjectRoot/Private/RenderMenuBox.ps1"
+    . "$ProjectRoot/Private/MenuClassic.ps1"
+    . "$ProjectRoot/Private/ConnectionWizard.ps1"
+    . "$ProjectRoot/Private/MenuArrowSingle.ps1"
     . "$ProjectRoot/Private/MenuArrowMulti.ps1"
     . "$ProjectRoot/Private/GraphAuthMode.ps1"
     . "$ProjectRoot/Private/GraphHelpers.ps1"
+    . "$ProjectRoot/Private/Configuration.ps1"
+    . "$ProjectRoot/Private/Cache.ps1"
+    . "$ProjectRoot/Private/ErrorCodeLookup.ps1"
+    . "$ProjectRoot/Private/AssignmentConflicts.ps1"
+    . "$ProjectRoot/Private/TenantProfiles.ps1"
     . "$ProjectRoot/Private/ReportHelpers.ps1"
     . "$ProjectRoot/Private/AppIntentHelpers.ps1"
     . "$ProjectRoot/Private/PimRoleActivation.ps1"
@@ -93,6 +102,7 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Private/GlobalSearch.ps1"
 
     . "$ProjectRoot/Views/Apps.ps1"
+    . "$ProjectRoot/Views/AppProtection.ps1"
     . "$ProjectRoot/Views/CompliancePolicies.ps1"
     . "$ProjectRoot/Views/ConditionalAccess.ps1"
     . "$ProjectRoot/Views/Dashboard.ps1"
@@ -100,6 +110,13 @@ $InTUITestBootstrap = {
     . "$ProjectRoot/Views/Groups.ps1"
     . "$ProjectRoot/Views/PimRoleActivation.ps1"
     . "$ProjectRoot/Views/Security.ps1"
+    . "$ProjectRoot/Views/Devices.ps1"
+    . "$ProjectRoot/Views/Scripts.ps1"
+    . "$ProjectRoot/Views/Users.ps1"
+    . "$ProjectRoot/Views/WhatsApplied.ps1"
+
+    # Tests must not read or write the real cache, and most of them expect every request to be sent
+    $script:CacheEnabled = $false
 }
 
 $null = $InTUITestBootstrap

@@ -130,7 +130,7 @@ function Show-InTUIConfigProfileList {
             }
             $legacy = Invoke-InTUIGraphRequest -Uri $legacyUri -Beta -All
 
-            foreach ($p in @($legacy)) {
+            foreach ($p in @($legacy | Where-Object { $_ })) {
                 $typeInfo = Get-InTUIConfigProfileType -ODataType $p.'@odata.type'
                 $normalized.Add([PSCustomObject]@{
                     Id       = $p.id
@@ -150,7 +150,7 @@ function Show-InTUIConfigProfileList {
             }
             $catalog = Invoke-InTUIGraphRequest -Uri $catalogUri -Beta -All
 
-            foreach ($p in @($catalog)) {
+            foreach ($p in @($catalog | Where-Object { $_ })) {
                 $normalized.Add([PSCustomObject]@{
                     Id       = $p.id
                     Name     = $p.name
@@ -195,7 +195,7 @@ function Show-InTUIConfigProfileList {
         $choiceMap = Get-InTUIChoiceMap -Choices $profileChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $filteredResults.Count -Showing $filteredResults.Count -FilterText ($PlatformFilter ?? $SearchTerm)
+        Show-InTUIStatusBar -Total $filteredResults.Count -Showing $filteredResults.Count -FilterText ($PlatformFilter ? $PlatformFilter : $SearchTerm)
 
         $selection = Show-InTUIMenu -Title "[cyan]Select a profile[/]" -Choices $menuChoices
 
@@ -469,25 +469,13 @@ function Show-InTUILegacyProfileDetail {
         Show-InTUIPanel -Title "[cyan]Assignments[/]" -Content $assignContent -BorderColor Cyan1
 
         $statusList = if ($statuses.value) { @($statuses.value) } else { @() }
-        $succeeded = @($statusList | Where-Object { $_.status -eq 'succeeded' }).Count
-        $failed = @($statusList | Where-Object { $_.status -eq 'failed' }).Count
-        $pending = @($statusList | Where-Object { $_.status -eq 'pending' -or $_.status -eq 'notApplicable' }).Count
-        $other = $statusList.Count - $succeeded - $failed - $pending
-
-        $statusContent = @"
-[grey]Total Devices:[/]  [white]$($statusList.Count)[/]
-[green]Succeeded:[/]      $succeeded
-[red]Failed:[/]         $failed
-[yellow]Pending:[/]        $pending
-"@
-        if ($other -gt 0) {
-            $statusContent += "`n[grey]Other:[/]          $other"
-        }
+        $statusSummary = Get-InTUIPolicyStatusSummary -Status @($statusList | ForEach-Object { $_.status })
+        $statusContent = $statusSummary.Content
 
         Show-InTUIPanel -Title "[cyan]Device Status Summary[/]" -Content $statusContent -BorderColor Cyan1
 
         # Check for conflicts
-        $conflictCount = @($statusList | Where-Object { $_.status -eq 'conflict' }).Count
+        $conflictCount = $statusSummary.Conflict
         if ($conflictCount -gt 0) {
             $conflictContent = "[red]$conflictCount device(s) have configuration conflicts![/]"
             Show-InTUIPanel -Title "[orange1]Conflicts Detected[/]" -Content $conflictContent -BorderColor Orange1
@@ -601,14 +589,7 @@ function Show-InTUILegacyProfileDeviceStatuses {
 
     $rows = @()
     foreach ($status in $statuses.value) {
-        $stateColor = switch ($status.status) {
-            'succeeded'     { 'green' }
-            'failed'        { 'red' }
-            'error'         { 'red' }
-            'pending'       { 'yellow' }
-            'notApplicable' { 'grey' }
-            default         { 'yellow' }
-        }
+        $stateColor = (Get-InTUIPolicyStatusGroup -Status $status.status).Color
 
         $rows += , @(
             ($status.deviceDisplayName ?? 'N/A'),

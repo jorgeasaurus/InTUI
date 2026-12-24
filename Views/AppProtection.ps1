@@ -108,7 +108,7 @@ function Show-InTUIAppProtectionPolicyList {
         $choiceMap = Get-InTUIChoiceMap -Choices $policyChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count
+        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink)
 
         $selection = Show-InTUIMenu -Title "[green]Select a policy[/]" -Choices $menuChoices
 
@@ -303,7 +303,7 @@ function Show-InTUIVppTokenList {
             $expiresColor = 'grey'
             if ($token.expirationDateTime) {
                 try {
-                    $expDate = [DateTime]::Parse($token.expirationDateTime)
+                    $expDate = ConvertTo-InTUIUtcDateTime -Value $token.expirationDateTime
                     $daysUntilExpiry = ($expDate - [DateTime]::UtcNow).TotalDays
                     if ($daysUntilExpiry -le 30) {
                         $expiresColor = 'red'
@@ -320,7 +320,7 @@ function Show-InTUIVppTokenList {
         $choiceMap = Get-InTUIChoiceMap -Choices $tokenChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $tokens.TotalCount -Showing $tokens.Results.Count
+        Show-InTUIStatusBar -Total $tokens.TotalCount -Showing $tokens.Results.Count -HasMore:([bool]$tokens.NextLink)
 
         $selection = Show-InTUIMenu -Title "[green]Select a VPP token[/]" -Choices $menuChoices
 
@@ -377,7 +377,7 @@ function Show-InTUIVppTokenDetail {
         $expirationWarning = ''
         if ($token.expirationDateTime) {
             try {
-                $expDate = [DateTime]::Parse($token.expirationDateTime)
+                $expDate = ConvertTo-InTUIUtcDateTime -Value $token.expirationDateTime
                 $daysUntilExpiry = ($expDate - [DateTime]::UtcNow).TotalDays
                 if ($daysUntilExpiry -le 30 -and $daysUntilExpiry -gt 0) {
                     $expirationWarning = "`n[red]WARNING: Token expires in $([math]::Floor($daysUntilExpiry)) days![/]"
@@ -441,12 +441,18 @@ function Show-InTUIWin32AppDependencies {
 
     Clear-Host
     Show-InTUIHeader
-    Show-InTUIBreadcrumb -Path @('Home', 'Apps', ($AppName ?? 'App'), 'Dependencies')
+    Show-InTUIBreadcrumb -Path @('Home', 'Apps', ($AppName ? $AppName : 'App'), 'Dependencies & Supersedence')
 
     Write-InTUILog -Message "Loading Win32 app dependencies" -Context @{ AppId = $AppId; AppName = $AppName }
 
     $relationships = Show-InTUILoading -Title "[green]Loading app relationships...[/]" -ScriptBlock {
         Invoke-InTUIGraphRequest -Uri "/deviceAppManagement/mobileApps/$AppId/relationships" -Beta
+    }
+
+    if ($null -eq $relationships) {
+        Show-InTUIError "Failed to load app relationships."
+        Read-InTUIKey
+        return
     }
 
     if (-not $relationships.value -or @($relationships.value).Count -eq 0) {
@@ -457,24 +463,26 @@ function Show-InTUIWin32AppDependencies {
 
     $rows = @()
     foreach ($rel in $relationships.value) {
-        $targetAppName = $rel.targetDisplayName ?? $rel.targetId ?? 'N/A'
+        $targetAppName = ConvertTo-InTUISafeMarkup -Text ($rel.targetDisplayName ?? $rel.targetId ?? 'N/A')
 
-        $relType = switch ($rel.targetType) {
-            'child'  { 'Dependency' }
-            'parent' { 'Supersedence' }
-            default  { $rel.targetType ?? 'N/A' }
+        # The type says what the relationship is; targetType says which side the other app is on
+        $isSupersedence = $rel.'@odata.type' -match 'Supersedence'
+        $otherIsParent = $rel.targetType -eq 'parent'
+        $relType = if ($isSupersedence) { $otherIsParent ? 'Superseded by' : 'Supersedes' }
+                   else { $otherIsParent ? 'Required by' : 'Depends on' }
+
+        $behavior = switch ($rel.supersedenceType ?? $rel.dependencyType) {
+            'autoInstall' { 'Auto install' }
+            'detect'      { 'Detect only' }
+            'update'      { 'Update' }
+            'replace'     { 'Replace (uninstall previous)' }
+            default       { $_ ?? 'N/A' }
         }
 
-        $depType = switch ($rel.dependencyType) {
-            'autoInstall' { 'Auto Install' }
-            'detect'      { 'Detect' }
-            default       { $rel.dependencyType ?? 'N/A' }
-        }
-
-        $rows += , @($targetAppName, $relType, $depType)
+        $rows += , @($relType, $targetAppName, ($rel.targetDisplayVersion ?? 'N/A'), $behavior)
     }
 
-    Show-InTUITable -Title "App Relationships" -Columns @('Target App', 'Relationship Type', 'Dependency Type') -Rows $rows
+    Show-InTUITable -Title "App Relationships" -Columns @('This App', 'Other App', 'Version', 'Behavior') -Rows $rows
 
     Write-InTUILog -Message "Displayed Win32 app dependencies" -Context @{ AppId = $AppId; RelationshipCount = @($relationships.value).Count }
 

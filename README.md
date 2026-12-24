@@ -16,8 +16,8 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
 
 ## Features
 
-- **Devices** - Browse all managed devices, filter by OS (Windows, iOS, macOS, Android), view compliance overview, device details with hardware info, Defender threat status panel, execute remote actions (sync, restart, rename, retire, wipe), and bulk operations
-- **Apps** - Browse all managed apps, filter by platform or type (Win32, Store, Web, M365), view assignments, monitor device/user install status, view Win32 app dependencies, create app assignments, and bulk assign to groups
+- **Devices** - Browse all managed devices, filter by OS (Windows, iOS, macOS, Android), view compliance overview, device details with hardware info, Defender threat status panel, and execute remote actions (sync, restart, rename, retire, wipe)
+- **Apps** - Browse all managed apps, filter by platform or type (Win32, Store, Web, M365), view assignments, monitor device/user install status, view Win32 app dependencies and supersedence, create app assignments, and bulk assign to groups
 - **App Protection** - Browse iOS, Android, and Windows MAM policies, view VPP token status and license tracking
 - **Users** - Browse and search users, view managed devices, app installations, group memberships, and license details
 - **Groups** - Browse security, M365, and dynamic groups, view members, owners, device members, and dynamic membership rules
@@ -29,7 +29,7 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
 - **Conditional Access** - Browse CA policies (read-only), view named locations, and filter sign-in logs
 - **Reports** - Stale device reports, app install failure summaries, license utilization, compliance trend charts, and enrollment trend charts
 - **What's Applied** - Unified view of all policies, profiles, and apps targeting a specific device or user
-- **Multi-Tenant** - Save tenant profiles for quick switching and tenant health summary on connect
+- **Multi-Tenant** - Save tenant profiles for quick switching, and view a tenant health summary
 - **Dashboard** - Summary panels with device, app, user, and group counts plus compliance statistics, with live auto-refresh mode
 - **Connection Wizard** - Interactive TUI-driven connection flow with cloud environment selection, auth method choice (browser, device code, service principal), and saved tenant profiles
 
@@ -45,8 +45,9 @@ Activate and deactivate eligible directory roles from the Security menu. InTUI w
 
 - **Global Search** - Search across devices, apps, users, and groups simultaneously
 - **Navigation History** - Recently visited views for quick re-navigation
-- **Caching** - Local response caching with configurable TTL for faster navigation
+- **Caching** - Local response caching with configurable TTL for faster navigation. The cache is separate per tenant and account, is cleared by any change made in InTUI, and never holds BitLocker recovery keys
 - **Assignment Conflicts** - Detect groups targeted by multiple policies with conflicting settings
+- **Logging** - Each session writes a log to `.intui_logs` in your user profile. Logs can contain user names, request URLs, and search terms
 - **Error Code Lookup** - Maps common Intune error codes to descriptions and remediation steps
 
 ### Navigation

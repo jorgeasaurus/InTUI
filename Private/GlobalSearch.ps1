@@ -102,16 +102,16 @@ function Invoke-InTUIGlobalSearch {
 
         # Build results menu
         $resultChoices = @()
-        $resultMap = @{}
+        $resultItems = @{}  # position in $resultChoices -> result
 
         # Add devices
         if ($results.Devices.Count -gt 0) {
             $resultChoices += "[blue]--- Devices ($($results.Devices.Count)) ---[/]"
             foreach ($device in $results.Devices) {
                 $compColor = Get-InTUIComplianceColor -State $device.complianceState
-                $choice = "[blue]D[/] [white]$($device.deviceName)[/] [grey]| $($device.operatingSystem) |[/] [$compColor]$($device.complianceState)[/]"
+                $choice = "[blue]D[/] [white]$(ConvertTo-InTUISafeMarkup -Text $device.deviceName)[/] [grey]| $($device.operatingSystem) |[/] [$compColor]$($device.complianceState)[/]"
                 $resultChoices += $choice
-                $resultMap[$choice] = @{ Type = 'Device'; Id = $device.id; Name = $device.deviceName }
+                $resultItems[$resultChoices.Count - 1] = @{ Type = 'Device'; Id = $device.id; Name = $device.deviceName }
             }
         }
 
@@ -122,7 +122,7 @@ function Invoke-InTUIGlobalSearch {
                 $appType = Get-InTUIAppTypeFriendlyName -ODataType $app.'@odata.type'
                 $choice = "[green]A[/] [white]$(ConvertTo-InTUISafeMarkup -Text $app.displayName)[/] [grey]| $appType[/]"
                 $resultChoices += $choice
-                $resultMap[$choice] = @{ Type = 'App'; Id = $app.id; Name = $app.displayName }
+                $resultItems[$resultChoices.Count - 1] = @{ Type = 'App'; Id = $app.id; Name = $app.displayName }
             }
         }
 
@@ -132,7 +132,7 @@ function Invoke-InTUIGlobalSearch {
             foreach ($user in $results.Users) {
                 $choice = "[yellow]U[/] [white]$(ConvertTo-InTUISafeMarkup -Text $user.displayName)[/] [grey]| $($user.userPrincipalName)[/]"
                 $resultChoices += $choice
-                $resultMap[$choice] = @{ Type = 'User'; Id = $user.id; Name = $user.displayName }
+                $resultItems[$resultChoices.Count - 1] = @{ Type = 'User'; Id = $user.id; Name = $user.displayName }
             }
         }
 
@@ -143,10 +143,14 @@ function Invoke-InTUIGlobalSearch {
                 $desc = if ($group.description) { $group.description.Substring(0, [Math]::Min(30, $group.description.Length)) } else { 'No description' }
                 $choice = "[cyan]G[/] [white]$(ConvertTo-InTUISafeMarkup -Text $group.displayName)[/] [grey]| $desc[/]"
                 $resultChoices += $choice
-                $resultMap[$choice] = @{ Type = 'Group'; Id = $group.id; Name = $group.displayName }
+                $resultItems[$resultChoices.Count - 1] = @{ Type = 'Group'; Id = $group.id; Name = $group.displayName }
             }
         }
 
+        # Results with the same name get a suffix, so each opens its own item
+        $choiceMap = Get-InTUIChoiceMap -Choices $resultChoices
+
+        $resultChoices = @($choiceMap.Choices)
         $resultChoices += '─────────────'
         $resultChoices += 'New Search'
         $resultChoices += 'Back to Home'
@@ -167,8 +171,9 @@ function Invoke-InTUIGlobalSearch {
                 continue
             }
             default {
-                # Skip header lines (not in resultMap)
-                $selected = $resultMap[$selection]
+                # Header lines have no item
+                $idx = if ($selection) { $choiceMap.IndexMap[$selection] }
+                $selected = if ($null -ne $idx) { $resultItems[$idx] }
                 if (-not $selected) { continue }
 
                 Write-InTUILog -Message "Search result selected" -Context @{

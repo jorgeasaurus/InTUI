@@ -105,7 +105,7 @@ function Show-InTUIAutopilotDeviceList {
         $choiceMap = Get-InTUIChoiceMap -Choices $deviceChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count
+        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -HasMore:([bool]$devices.NextLink)
 
         $selection = Show-InTUIMenu -Title "[steelblue1_1]Select an Autopilot device[/]" -Choices $menuChoices
 
@@ -260,7 +260,7 @@ function Show-InTUIAutopilotProfileList {
         $choiceMap = Get-InTUIChoiceMap -Choices $profileChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $profiles.TotalCount -Showing $profiles.Results.Count
+        Show-InTUIStatusBar -Total $profiles.TotalCount -Showing $profiles.Results.Count -HasMore:([bool]$profiles.NextLink)
 
         $selection = Show-InTUIMenu -Title "[steelblue1_1]Select a profile[/]" -Choices $menuChoices
 
@@ -444,7 +444,7 @@ function Show-InTUIEnrollmentConfigList {
         $choiceMap = Get-InTUIChoiceMap -Choices $configChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $configs.TotalCount -Showing $configs.Results.Count
+        Show-InTUIStatusBar -Total $configs.TotalCount -Showing $configs.Results.Count -HasMore:([bool]$configs.NextLink)
 
         $selection = Show-InTUIMenu -Title "[steelblue1_1]Select a configuration[/]" -Choices $menuChoices
 
@@ -581,7 +581,7 @@ function Show-InTUIApplePushCertificate {
     $expirationWarning = $false
     if ($cert.expirationDateTime) {
         try {
-            $expDate = [DateTime]::Parse($cert.expirationDateTime)
+            $expDate = ConvertTo-InTUIUtcDateTime -Value $cert.expirationDateTime
             $daysUntilExpiry = ($expDate - [DateTime]::UtcNow).TotalDays
             if ($daysUntilExpiry -le 30) {
                 $expirationDisplay = "[red]$expirationDisplay (EXPIRES in $([math]::Floor($daysUntilExpiry)) days!)[/]"
@@ -652,7 +652,7 @@ function Show-InTUIAppleDEPTokens {
         foreach ($token in $tokens.value) {
             $expiration = if ($token.tokenExpirationDateTime) {
                 try {
-                    $expDate = [DateTime]::Parse($token.tokenExpirationDateTime)
+                    $expDate = ConvertTo-InTUIUtcDateTime -Value $token.tokenExpirationDateTime
                     $daysUntil = ($expDate - [DateTime]::UtcNow).TotalDays
 
                     if ($daysUntil -le 30) {
@@ -739,7 +739,7 @@ function Show-InTUIAppleDEPTokenDetail {
         $expirationWarning = $false
         if ($token.tokenExpirationDateTime) {
             try {
-                $expDate = [DateTime]::Parse($token.tokenExpirationDateTime)
+                $expDate = ConvertTo-InTUIUtcDateTime -Value $token.tokenExpirationDateTime
                 $daysUntil = ($expDate - [DateTime]::UtcNow).TotalDays
 
                 if ($daysUntil -le 30) {
@@ -775,8 +775,8 @@ function Show-InTUIAppleDEPTokenDetail {
 [grey]Token Expiration:[/]        $expirationDisplay
 [grey]Last Modified:[/]           $(Format-InTUIDate -DateString $token.lastModifiedDateTime)
 [grey]Last Successful Sync:[/]    $(Format-InTUIDate -DateString $token.lastSuccessfulSyncDateTime)
-[grey]Last Sync Error:[/]         $(Format-InTUIDate -DateString $token.lastSyncErrorCode)
-[grey]Sync Triggered By:[/]       $($token.lastSyncTriggeredDateTime ?? 'N/A')
+[grey]Last Sync Error:[/]         $($token.lastSyncErrorCode ?? 'N/A')
+[grey]Last Sync Triggered:[/]     $(Format-InTUIDate -DateString $token.lastSyncTriggeredDateTime)
 [grey]Data Sharing Consent:[/]    $($token.dataSharingConsentGranted ?? $false)
 "@
 
@@ -908,9 +908,10 @@ function Show-InTUIAutopilotMonitor {
     $serial = Read-InTUITextInput -Message "[steelblue1_1]Enter device serial number[/]"
     if ([string]::IsNullOrWhiteSpace($serial)) { return }
 
-    $safeSerial = ConvertTo-InTUISafeFilterValue -Value $serial.Trim()
+    $serial = $serial.Trim()
+    $safeSerial = ConvertTo-InTUISafeFilterValue -Value $serial
 
-    Write-InTUILog -Message "Starting Autopilot deployment monitor" -Context @{ SerialNumber = $safeSerial }
+    Write-InTUILog -Message "Starting Autopilot deployment monitor" -Context @{ SerialNumber = $serial }
 
     $refreshInterval = $script:InTUIConfig.RefreshInterval
     $exitMonitor = $false
@@ -918,7 +919,7 @@ function Show-InTUIAutopilotMonitor {
     while (-not $exitMonitor) {
         Clear-Host
         Show-InTUIHeader
-        Show-InTUIBreadcrumb -Path @('Home', 'Enrollment', 'Deployment Monitor', $safeSerial)
+        Show-InTUIBreadcrumb -Path @('Home', 'Enrollment', 'Deployment Monitor', $serial)
 
         # Fetch Autopilot identity
         $autopilot = Invoke-InTUIGraphRequest -Uri "/deviceManagement/windowsAutopilotDeviceIdentities?`$filter=contains(serialNumber,'$safeSerial')" -Beta
@@ -931,13 +932,9 @@ function Show-InTUIAutopilotMonitor {
 
         # Determine enrollment state and progress
         $enrollState = $apDevice.enrollmentState ?? 'notFound'
-        $progressPct = switch ($enrollState) {
-            'notRegistered' { 0 }
-            'registered'    { 25 }
-            'enrolling'     { 50 }
-            'enrolled'      { 75 }
-            default         { 0 }
-        }
+        $progressPct = if ($enrollState -eq 'enrolled' -or $mgDevice) { 75 }
+            elseif ($apDevice) { 25 }
+            else { 0 }
 
         if ($mgDevice -and $mgDevice.complianceState -eq 'compliant') {
             $progressPct = 100
@@ -947,7 +944,7 @@ function Show-InTUIAutopilotMonitor {
 
         # Build status panel
         $statusContent = @"
-[bold white]Serial Number:[/]     $safeSerial
+[bold white]Serial Number:[/]     $(ConvertTo-InTUISafeMarkup -Text $serial)
 "@
 
         if ($apDevice) {

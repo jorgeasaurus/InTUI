@@ -44,8 +44,8 @@ function Show-InTUIConfigConflicts {
     Show-InTUIBreadcrumb -Path @('Home', 'Assignment Conflicts', 'Configuration Profiles')
 
     $data = Show-InTUILoading -Title "[yellow]Loading configuration profiles...[/]" -ScriptBlock {
-        $catalog = Invoke-InTUIGraphRequest -Uri '/deviceManagement/configurationPolicies?$expand=assignments&$top=200' -Beta
-        $legacy = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceConfigurations?$expand=assignments&$top=200' -Beta
+        $catalog = Invoke-InTUIGraphRequest -Uri '/deviceManagement/configurationPolicies?$expand=assignments&$top=100' -Beta -All
+        $legacy = Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceConfigurations?$expand=assignments&$top=100' -Beta -All
         @{
             Catalog = $catalog
             Legacy  = $legacy
@@ -54,13 +54,13 @@ function Show-InTUIConfigConflicts {
 
     $allPolicies = @()
     foreach ($source in @($data.Catalog, $data.Legacy)) {
-        $items = if ($source.value) { @($source.value) } else { @() }
+        $items = @($source | Where-Object { $_ })
         foreach ($policy in $items) {
             $allPolicies += $policy
         }
     }
 
-    $conflicts = Find-InTUIAssignmentOverlaps -Policies $allPolicies
+    $conflicts = @(Find-InTUIAssignmentOverlaps -Policies $allPolicies)
 
     if ($conflicts.Count -eq 0) {
         Show-InTUISuccess "No assignment conflicts detected among $($allPolicies.Count) configuration profiles."
@@ -99,12 +99,12 @@ function Show-InTUIComplianceConflicts {
     Show-InTUIBreadcrumb -Path @('Home', 'Assignment Conflicts', 'Compliance Policies')
 
     $data = Show-InTUILoading -Title "[yellow]Loading compliance policies...[/]" -ScriptBlock {
-        Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicies?$expand=assignments&$top=200' -Beta
+        Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceCompliancePolicies?$expand=assignments&$top=100' -Beta -All
     }
 
-    $allPolicies = if ($data.value) { @($data.value) } else { @() }
+    $allPolicies = @($data | Where-Object { $_ })
 
-    $conflicts = Find-InTUIAssignmentOverlaps -Policies $allPolicies
+    $conflicts = @(Find-InTUIAssignmentOverlaps -Policies $allPolicies)
 
     if ($conflicts.Count -eq 0) {
         Show-InTUISuccess "No assignment conflicts detected among $($allPolicies.Count) compliance policies."
@@ -138,6 +138,7 @@ function Find-InTUIAssignmentOverlaps {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
         [array]$Policies
     )
 
@@ -153,7 +154,8 @@ function Find-InTUIAssignmentOverlaps {
         foreach ($assignment in $assignments) {
             $target = $assignment.target
             $groupId = $target.groupId
-            if (-not $groupId) { continue }
+            # An excluded group does not get the policy, so it cannot conflict
+            if (-not $groupId -or $target.'@odata.type' -eq '#microsoft.graph.exclusionGroupAssignmentTarget') { continue }
 
             if (-not $groupPolicyMap.ContainsKey($groupId)) {
                 $groupPolicyMap[$groupId] = @()

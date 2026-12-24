@@ -102,7 +102,7 @@ function Show-InTUISecurityBaselineList {
         $choiceMap = Get-InTUIChoiceMap -Choices $intentChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $intents.TotalCount -Showing $intents.Results.Count
+        Show-InTUIStatusBar -Total $intents.TotalCount -Showing $intents.Results.Count -HasMore:([bool]$intents.NextLink)
 
         $selection = Show-InTUIMenu -Title "[red]Select a baseline[/]" -Choices $menuChoices
 
@@ -193,18 +193,7 @@ function Show-InTUISecurityBaselineDetail {
 
         # Device state summary panel
         $stateList = if ($deviceStates.value) { @($deviceStates.value) } else { @() }
-        $succeeded = @($stateList | Where-Object { $_.state -eq 'succeeded' -or $_.state -eq 'compliant' }).Count
-        $errorCount = @($stateList | Where-Object { $_.state -eq 'error' }).Count
-        $conflict = @($stateList | Where-Object { $_.state -eq 'conflict' }).Count
-        $notApplicable = @($stateList | Where-Object { $_.state -eq 'notApplicable' }).Count
-
-        $stateContent = @"
-[grey]Total Devices:[/]    [white]$($stateList.Count)[/]
-[green]Succeeded:[/]        $succeeded
-[red]Error:[/]            $errorCount
-[orange1]Conflict:[/]          $conflict
-[grey]Not Applicable:[/]   $notApplicable
-"@
+        $stateContent = (Get-InTUIPolicyStatusSummary -Status @($stateList | ForEach-Object { $_.state })).Content
 
         Show-InTUIPanel -Title "[red]Device State Summary[/]" -Content $stateContent -BorderColor Red
 
@@ -262,14 +251,7 @@ function Show-InTUISecurityBaselineDeviceStates {
 
     $rows = @()
     foreach ($state in $states.value) {
-        $stateColor = switch ($state.state) {
-            'succeeded'     { 'green' }
-            'compliant'     { 'green' }
-            'error'         { 'red' }
-            'conflict'      { 'orange1' }
-            'notApplicable' { 'grey' }
-            default         { 'yellow' }
-        }
+        $stateColor = (Get-InTUIPolicyStatusGroup -Status $state.state).Color
 
         $rows += , @(
             ($state.deviceDisplayName ?? 'N/A'),
@@ -298,18 +280,12 @@ function Show-InTUIEndpointProtectionList {
         Show-InTUIHeader
         Show-InTUIBreadcrumb -Path @('Home', 'Security', 'Endpoint Protection')
 
-        $params = @{
-            Uri      = '/deviceManagement/deviceConfigurations'
-            Beta     = $true
-            PageSize = 25
-            Select   = 'id,displayName,description,lastModifiedDateTime,createdDateTime'
-        }
+        # The type filter below runs on this side, so every page is needed
+        $configs = @(Show-InTUILoading -Title "[red]Loading endpoint protection policies...[/]" -ScriptBlock {
+            Invoke-InTUIGraphRequest -Uri '/deviceManagement/deviceConfigurations?$select=id,displayName,description,lastModifiedDateTime,createdDateTime' -Beta -All
+        } | Where-Object { $_ })
 
-        $configs = Show-InTUILoading -Title "[red]Loading endpoint protection policies...[/]" -ScriptBlock {
-            Get-InTUIPagedResults @params
-        }
-
-        if ($null -eq $configs -or $configs.Results.Count -eq 0) {
+        if ($configs.Count -eq 0) {
             Show-InTUIWarning "No device configurations found."
             Read-InTUIKey
             $exitList = $true
@@ -317,7 +293,7 @@ function Show-InTUIEndpointProtectionList {
         }
 
         # Client-side filter for endpoint protection types
-        $filteredResults = @($configs.Results | Where-Object {
+        $filteredResults = @($configs | Where-Object {
             $odataType = $_.'@odata.type'
             $odataType -match 'endpointProtection' -or $odataType -match 'windowsDefender' -or $odataType -match 'firewallRules'
         })
@@ -434,20 +410,7 @@ function Show-InTUIEndpointProtectionDetail {
 
         # Device status summary panel
         $statusList = if ($statuses.value) { @($statuses.value) } else { @() }
-        $succeeded = @($statusList | Where-Object { $_.status -eq 'succeeded' }).Count
-        $failed = @($statusList | Where-Object { $_.status -eq 'failed' }).Count
-        $pending = @($statusList | Where-Object { $_.status -eq 'pending' -or $_.status -eq 'notApplicable' }).Count
-        $other = $statusList.Count - $succeeded - $failed - $pending
-
-        $statusContent = @"
-[grey]Total Devices:[/]  [white]$($statusList.Count)[/]
-[green]Succeeded:[/]      $succeeded
-[red]Failed:[/]         $failed
-[yellow]Pending:[/]        $pending
-"@
-        if ($other -gt 0) {
-            $statusContent += "`n[grey]Other:[/]          $other"
-        }
+        $statusContent = (Get-InTUIPolicyStatusSummary -Status @($statusList | ForEach-Object { $_.status })).Content
 
         Show-InTUIPanel -Title "[red]Device Status Summary[/]" -Content $statusContent -BorderColor Red
 
@@ -505,14 +468,7 @@ function Show-InTUIEndpointProtectionDeviceStatuses {
 
     $rows = @()
     foreach ($status in $statuses.value) {
-        $stateColor = switch ($status.status) {
-            'succeeded'     { 'green' }
-            'failed'        { 'red' }
-            'error'         { 'red' }
-            'pending'       { 'yellow' }
-            'notApplicable' { 'grey' }
-            default         { 'yellow' }
-        }
+        $stateColor = (Get-InTUIPolicyStatusGroup -Status $status.status).Color
 
         $rows += , @(
             ($status.deviceDisplayName ?? 'N/A'),
@@ -541,7 +497,7 @@ function Show-InTUIBitLockerKeys {
         Show-InTUIHeader
         Show-InTUIBreadcrumb -Path @('Home', 'Security', 'BitLocker Recovery Keys')
 
-        $searchTerm = Read-InTUITextInput -Message "[red]Enter device name or device ID to search[/]"
+        $searchTerm = Read-InTUITextInput -Message "[red]Enter device name or Entra device ID to search[/]"
 
         if (-not $searchTerm) {
             $exitView = $true
@@ -552,8 +508,15 @@ function Show-InTUIBitLockerKeys {
 
         # Search for matching devices
         $devices = Show-InTUILoading -Title "[red]Searching for devices...[/]" -ScriptBlock {
-            $safe = ConvertTo-InTUISafeFilterValue -Value $searchTerm
-            Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=contains(deviceName,'$safe')&`$select=id,deviceName,azureADDeviceId" -Beta
+            $safe = ConvertTo-InTUISafeFilterValue -Value $searchTerm.Trim()
+            $deviceId = [guid]::Empty
+            $deviceFilter = if ([guid]::TryParse($searchTerm.Trim(), [ref]$deviceId)) {
+                "azureADDeviceId eq '$deviceId'"
+            }
+            else {
+                "contains(deviceName,'$safe')"
+            }
+            Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=$deviceFilter&`$select=id,deviceName,azureADDeviceId" -Beta
         }
 
         if (-not $devices.value) {
@@ -564,7 +527,7 @@ function Show-InTUIBitLockerKeys {
 
         $deviceChoices = @()
         foreach ($device in $devices.value) {
-            $deviceChoices += "[white]$($device.deviceName)[/] [grey]| $($device.azureADDeviceId ?? 'No Azure AD ID')[/]"
+            $deviceChoices += "[white]$(ConvertTo-InTUISafeMarkup -Text $device.deviceName)[/] [grey]| $($device.azureADDeviceId ?? 'No Azure AD ID')[/]"
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $deviceChoices
@@ -617,7 +580,7 @@ function Show-InTUIBitLockerKeysForDevice {
 
     # Get BitLocker recovery keys (v1.0, not beta)
     $keys = Show-InTUILoading -Title "[red]Loading BitLocker recovery keys...[/]" -ScriptBlock {
-        Invoke-InTUIGraphRequest -Uri "/informationProtection/bitlocker/recoveryKeys?`$filter=deviceId eq '$AzureADDeviceId'"
+        Invoke-InTUIGraphRequest -Uri "/informationProtection/bitlocker/recoveryKeys?`$filter=deviceId eq '$AzureADDeviceId'" -NoCache
     }
 
     if ($null -eq $keys -and (Test-InTUIBitLockerPermissionError -ErrorInfo $script:LastGraphError)) {
@@ -664,7 +627,7 @@ function Show-InTUIBitLockerKeysForDevice {
             Write-InTUILog -Message "Revealing BitLocker recovery key" -Context @{ KeyId = $selectedKey.id; DeviceName = $DeviceName }
 
             $fullKey = Show-InTUILoading -Title "[red]Retrieving recovery key...[/]" -ScriptBlock {
-                Invoke-InTUIGraphRequest -Uri "/informationProtection/bitlocker/recoveryKeys/$($selectedKey.id)?`$select=key"
+                Invoke-InTUIGraphRequest -Uri "/informationProtection/bitlocker/recoveryKeys/$($selectedKey.id)?`$select=key" -NoCache
             }
 
             $recoveryKey = $fullKey.key ?? $fullKey.value.key
@@ -747,15 +710,13 @@ function Show-InTUIDefenderOverview {
             SignaturesOutdated = 0
             RebootRequired = 0
             FullScanRequired = 0
-            ThreatLevels = @{
-                None = 0
-                Low = 0
-                Medium = 0
-                High = 0
-                Severe = 0
+            HealthStates = @{
+                Clean = 0
+                ActionPending = 0
+                Critical = 0
                 Unknown = 0
             }
-            DevicesWithThreats = @()
+            DevicesNeedingAttention = @()
         }
 
         foreach ($device in $devices.value) {
@@ -770,14 +731,12 @@ function Show-InTUIDefenderOverview {
             if ($defender.rebootRequired) { $stats.RebootRequired++ }
             if ($defender.fullScanRequired) { $stats.FullScanRequired++ }
 
-            $threatState = $defender.deviceThreatState ?? 'unknown'
-            switch ($threatState) {
-                'none'   { $stats.ThreatLevels.None++ }
-                'low'    { $stats.ThreatLevels.Low++ }
-                'medium' { $stats.ThreatLevels.Medium++ }
-                'high'   { $stats.ThreatLevels.High++; $stats.DevicesWithThreats += $device }
-                'severe' { $stats.ThreatLevels.Severe++; $stats.DevicesWithThreats += $device }
-                default  { $stats.ThreatLevels.Unknown++ }
+            # deviceState can list several values, such as "fullScanPending,rebootPending"
+            switch -Wildcard ([string]$defender.deviceState) {
+                'clean'      { $stats.HealthStates.Clean++; break }
+                '*critical*' { $stats.HealthStates.Critical++; $stats.DevicesNeedingAttention += $device; break }
+                '*Pending*'  { $stats.HealthStates.ActionPending++; $stats.DevicesNeedingAttention += $device; break }
+                default      { $stats.HealthStates.Unknown++ }
             }
         }
 
@@ -793,7 +752,7 @@ function Show-InTUIDefenderOverview {
     Write-InTUILog -Message "Defender overview loaded" -Context @{
         TotalDevices = $data.Total
         RTPEnabled = $data.RTPEnabled
-        ThreatCount = $data.ThreatLevels.High + $data.ThreatLevels.Severe
+        NeedingAttention = $data.DevicesNeedingAttention.Count
     }
 
     # Protection Status Panel
@@ -818,32 +777,30 @@ function Show-InTUIDefenderOverview {
 
     Show-InTUIPanel -Title "[red]Protection Status ($($data.Total) Windows Devices)[/]" -Content $protectionContent -BorderColor Red
 
-    # Threat Levels Panel
-    $threatContent = @"
-[green]None:[/]      $($data.ThreatLevels.None) devices
-[yellow]Low:[/]       $($data.ThreatLevels.Low) devices
-[orange1]Medium:[/]    $($data.ThreatLevels.Medium) devices
-[red]High:[/]      $($data.ThreatLevels.High) devices
-[red bold]Severe:[/]    $($data.ThreatLevels.Severe) devices
+    # Device Health Panel
+    $healthContent = @"
+[green]Clean:[/]           $($data.HealthStates.Clean) devices
+[yellow]Action pending:[/]  $($data.HealthStates.ActionPending) devices
+[red bold]Critical:[/]        $($data.HealthStates.Critical) devices
+[grey]Unknown:[/]         $($data.HealthStates.Unknown) devices
 "@
 
-    Show-InTUIPanel -Title "[red]Threat Levels[/]" -Content $threatContent -BorderColor Red
+    Show-InTUIPanel -Title "[red]Device Health[/]" -Content $healthContent -BorderColor Red
 
-    # Show devices with high/severe threats
-    if ($data.DevicesWithThreats.Count -gt 0) {
-        Write-InTUIText "[red bold]Devices with High/Severe Threats:[/]"
+    if ($data.DevicesNeedingAttention.Count -gt 0) {
+        Write-InTUIText "[red bold]Devices needing attention:[/]"
         Write-InTUIText ""
 
         $rows = @()
-        foreach ($device in $data.DevicesWithThreats) {
-            $threatLevel = Get-InTUIThreatLevelDisplay -ThreatLevel $device.windowsProtectionState.deviceThreatState
+        foreach ($device in $data.DevicesNeedingAttention) {
+            $healthState = Get-InTUIDefenderStateDisplay -State $device.windowsProtectionState.deviceState
             $rows += , @(
                 ($device.deviceName ?? 'N/A'),
-                $threatLevel
+                $healthState
             )
         }
 
-        Show-InTUITable -Title "Devices Requiring Attention" -Columns @('Device', 'Threat Level') -Rows $rows -BorderColor Red
+        Show-InTUITable -Title "Devices Requiring Attention" -Columns @('Device', 'Health State') -Rows $rows -BorderColor Red
     }
 
     Read-InTUIKey

@@ -73,14 +73,14 @@ function Show-InTUIDashboard {
         }
 
         @{
-            DeviceCount       = $devices.'@odata.count' ?? @($devices.value).Count
-            AppCount          = @($apps).Count
-            UserCount         = $users.'@odata.count' ?? @($users.value).Count
-            GroupCount        = $groups.'@odata.count' ?? @($groups.value).Count
+            DeviceCount       = $devices.'@odata.count' ?? @($devices.value | Where-Object { $_ }).Count
+            AppCount          = @($apps | Where-Object { $_ }).Count
+            UserCount         = $users.'@odata.count' ?? @($users.value | Where-Object { $_ }).Count
+            GroupCount        = $groups.'@odata.count' ?? @($groups.value | Where-Object { $_ }).Count
             CompliantCount    = $compliance.compliantDeviceCount ?? 0
             NoncompliantCount = $compliance.nonCompliantDeviceCount ?? 0
             InGracePeriod     = $compliance.inGracePeriodCount ?? 0
-            ErrorCount        = $compliance.errorCount ?? 0
+            ErrorCount        = $compliance.errorDeviceCount ?? 0
             IntuneErrors      = @($intuneErrors | Select-Object -Unique)
         }
     }
@@ -152,7 +152,7 @@ function Start-InTUIAutoRefresh {
 
             # Update countdown
             $remaining = $IntervalSeconds - [math]::Floor($stopwatch.Elapsed.TotalSeconds)
-            Write-Host -NoNewline "`r[grey]Refreshing in ${remaining}s...    [/]"
+            Write-InTUIText -NoNewline "`r[grey]Refreshing in ${remaining}s...    [/]"
 
             Start-Sleep -Milliseconds 500
         }

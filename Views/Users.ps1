@@ -122,7 +122,7 @@ function Show-InTUIUserList {
         $choiceMap = Get-InTUIChoiceMap -Choices $userChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $users.TotalCount -Showing $filteredUsers.Count -FilterText $SearchTerm
+        Show-InTUIStatusBar -Total $users.TotalCount -Showing $filteredUsers.Count -FilterText $SearchTerm -HasMore:([bool]$users.NextLink)
 
         $selection = Show-InTUIMenu -Title "[yellow]Select a user[/]" -Choices $menuChoices
 
@@ -261,30 +261,31 @@ function Show-InTUIUserDevices {
     }
 
     $rows = @()
+    $deviceChoices = @()
     foreach ($device in $devices.value) {
         $compColor = Get-InTUIComplianceColor -State $device.complianceState
         $icon = Get-InTUIDeviceIcon -OperatingSystem $device.operatingSystem
 
         $rows += , @(
-            "$icon $($device.deviceName)",
+            "$icon $(ConvertTo-InTUISafeMarkup -Text $device.deviceName)",
             "$($device.operatingSystem) $($device.osVersion)",
             "[$compColor]$($device.complianceState)[/]",
             "$($device.manufacturer) $($device.model)",
             (Format-InTUIDate -DateString $device.lastSyncDateTime)
         )
+        $deviceChoices += ConvertTo-InTUISafeMarkup -Text $device.deviceName
     }
 
     Show-InTUITable -Title "Managed Devices for $UserName" -Columns @('Device', 'OS', 'Compliance', 'Model', 'Last Sync') -Rows $rows
 
-    $deviceChoices = ($devices.value | ForEach-Object { $_.deviceName })
-    $deviceChoices += 'Back'
+    $choiceMap = Get-InTUIChoiceMap -Choices $deviceChoices
 
-    $selection = Show-InTUIMenu -Title "[yellow]View device details[/]" -Choices $deviceChoices
+    $selection = Show-InTUIMenu -Title "[yellow]View device details[/]" -Choices @($choiceMap.Choices + 'Back')
 
-    if ($selection -ne 'Back') {
-        $selectedDevice = $devices.value | Where-Object { $_.deviceName -eq $selection }
-        if ($selectedDevice) {
-            Show-InTUIDeviceDetail -DeviceId $selectedDevice.id
+    if ($selection -and $selection -ne 'Back') {
+        $idx = $choiceMap.IndexMap[$selection]
+        if ($null -ne $idx) {
+            Show-InTUIDeviceDetail -DeviceId @($devices.value)[$idx].id
         }
     }
 }
@@ -367,7 +368,7 @@ function Show-InTUIUserGroups {
     }
 
     # Filter to only groups (not roles, etc.)
-    $groupsOnly = $groups | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.group' }
+    $groupsOnly = @($groups | Where-Object { $_.'@odata.type' -eq '#microsoft.graph.group' })
 
     if ($groupsOnly.Count -eq 0) {
         Show-InTUIWarning "No group memberships found."

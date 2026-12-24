@@ -120,7 +120,7 @@ function New-InTUIGroupListQueryParams {
         }
     }
     if ($SearchTerm) {
-        $safe = ConvertTo-InTUISafeFilterValue -Value $SearchTerm
+        $safe = ConvertTo-InTUISafeSearchValue -Value $SearchTerm
         $params['Search'] = "`"displayName:$safe`" OR `"mail:$safe`""
         $params['PageSize'] = 100
         $params['IncludeCount'] = $true
@@ -194,7 +194,7 @@ function Show-InTUIGroupList {
         $choiceMap = Get-InTUIChoiceMap -Choices $groupChoices
         $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
 
-        Show-InTUIStatusBar -Total $groups.TotalCount -Showing $groups.Results.Count -FilterText ($TypeFilter ?? $SearchTerm)
+        Show-InTUIStatusBar -Total $groups.TotalCount -Showing $groups.Results.Count -FilterText ($TypeFilter ? $TypeFilter : $SearchTerm) -HasMore:([bool]$groups.NextLink)
 
         $selection = Show-InTUIMenu -Title "[cyan]Select a group[/]" -Choices $menuChoices
 
@@ -261,7 +261,7 @@ function Show-InTUIGroupDetail {
         if ($isDynamic) {
             $propsContent += @"
 
-[grey]Membership Rule:[/]           $($group.membershipRule ?? 'N/A')
+[grey]Membership Rule:[/]           $(ConvertTo-InTUISafeMarkup -Text ($group.membershipRule ?? 'N/A'))
 [grey]Rule Processing State:[/]     $($group.membershipRuleProcessingState ?? 'N/A')
 "@
         }
@@ -309,7 +309,7 @@ function Show-InTUIGroupDetail {
                 Clear-Host
                 Show-InTUIHeader
                 Show-InTUIBreadcrumb -Path @('Home', 'Groups', $group.displayName, 'Membership Rule')
-                Show-InTUIPanel -Title "Dynamic Membership Rule" -Content "[cyan]$($group.membershipRule ?? 'No rule defined')[/]" -BorderColor Cyan11
+                Show-InTUIPanel -Title "Dynamic Membership Rule" -Content "[cyan]$(ConvertTo-InTUISafeMarkup -Text ($group.membershipRule ?? 'No rule defined'))[/]" -BorderColor Cyan1
                 Write-InTUIText "[grey]Processing State:[/] $($group.membershipRuleProcessingState ?? 'N/A')"
                 Read-InTUIKey
             }
@@ -342,7 +342,7 @@ function Show-InTUIGroupMembers {
     Show-InTUIBreadcrumb -Path @('Home', 'Groups', $GroupName, 'Members')
 
     $members = Show-InTUILoading -Title "[cyan]Loading members...[/]" -ScriptBlock {
-        Get-InTUIPagedResults -Uri "/groups/$GroupId/members" -PageSize 50 -Select 'id,displayName,userPrincipalName,mail,jobTitle'
+        Get-InTUIPagedResults -Uri "/groups/$GroupId/members" -PageSize 50 -Select 'id,displayName,userPrincipalName,mail,jobTitle,deviceId'
     }
 
     if ($null -eq $members -or $members.Results.Count -eq 0) {
@@ -395,7 +395,7 @@ function Show-InTUIGroupMembers {
                 }
                 elseif ($selected.'@odata.type' -eq '#microsoft.graph.device') {
                     # Resolve managed device ID from AAD device
-                    $managedDevices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$($selected.id)'&`$select=id" -Beta
+                    $managedDevices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=azureADDeviceId eq '$($selected.deviceId)'&`$select=id" -Beta
                     if ($managedDevices.value -and @($managedDevices.value).Count -gt 0) {
                         Show-InTUIDeviceDetail -DeviceId @($managedDevices.value)[0].id
                     }

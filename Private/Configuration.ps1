@@ -3,7 +3,7 @@
 $script:InTUIConfig = @{
     PageSize        = 50
     RefreshInterval = 30
-    DefaultExportPath = $PWD
+    DefaultExportPath = $PWD.ProviderPath
     CacheEnabled    = $true
     CacheTTL        = 300
     Theme           = 'Mocha'
@@ -22,7 +22,9 @@ function Initialize-InTUIConfig {
             $saved = Get-Content $script:ConfigPath -Raw | ConvertFrom-Json
             if ($saved.PageSize) { $script:InTUIConfig.PageSize = $saved.PageSize; $script:PageSize = $saved.PageSize }
             if ($saved.RefreshInterval) { $script:InTUIConfig.RefreshInterval = $saved.RefreshInterval }
-            if ($saved.DefaultExportPath) { $script:InTUIConfig.DefaultExportPath = $saved.DefaultExportPath }
+            # Versions before 1.1.0 could save a PathInfo object here
+            $savedExportPath = $saved.DefaultExportPath -is [string] ? $saved.DefaultExportPath : $saved.DefaultExportPath.Path
+            if ($savedExportPath) { $script:InTUIConfig.DefaultExportPath = $savedExportPath }
             if ($null -ne $saved.CacheEnabled) { $script:InTUIConfig.CacheEnabled = $saved.CacheEnabled; $script:CacheEnabled = $saved.CacheEnabled }
             if ($saved.CacheTTL) { $script:InTUIConfig.CacheTTL = $saved.CacheTTL; $script:CacheTTL = $saved.CacheTTL }
             if ($saved.Theme) { $script:InTUIConfig.Theme = $saved.Theme }
@@ -74,6 +76,7 @@ function Show-InTUISettings {
 [grey]Cache TTL:[/]          [white]$($script:CacheTTL)s[/]
 [grey]Theme:[/]              [white]$($script:InTUIConfig.Theme)[/]
 [grey]Config File:[/]        [white]$($script:ConfigPath)[/]
+[grey]Log Folder:[/]         [white]$($script:LogDirectory)[/]
 "@
 
         Show-InTUIPanel -Title "[blue]Current Settings[/]" -Content $content -BorderColor Blue
@@ -195,7 +198,7 @@ function Show-InTUISettings {
                     $script:InTUIConfig = @{
                         PageSize        = 50
                         RefreshInterval = 30
-                        DefaultExportPath = $PWD
+                        DefaultExportPath = $PWD.ProviderPath
                         CacheEnabled    = $true
                         CacheTTL        = 300
                         Theme           = 'Mocha'
