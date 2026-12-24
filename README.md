@@ -16,7 +16,7 @@ A PowerShell terminal UI for managing Microsoft Intune resources via Microsoft G
 
 ## Features
 
-- **Devices** - Browse all managed devices, filter by OS (Windows, iOS, macOS, Android), view compliance overview, device details with hardware info, Defender threat status panel, execute remote actions (sync, restart, rename, retire, wipe), and bulk operations
+- **Devices** - Browse all managed devices, filter by OS (Windows, iOS, macOS, Android), view compliance overview, device details with hardware info, Defender threat status panel, and execute remote actions (sync, restart, rename, retire, wipe)
 - **Apps** - Browse all managed apps, filter by platform or type (Win32, Store, Web, M365), view assignments, monitor device/user install status, view Win32 app dependencies and supersedence, create app assignments, and bulk assign to groups
 - **App Protection** - Browse iOS, Android, and Windows MAM policies, view VPP token status and license tracking
 - **Users** - Browse and search users, view managed devices, app installations, group memberships, and license details
