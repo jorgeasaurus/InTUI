@@ -91,6 +91,7 @@ function Start-InTUI {
             $script:TenantId = $context.TenantId
             $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context -ClientId $ClientId
             $script:Account = $connectionDisplay.Account
+            $script:ConnectedClientId = $context.ClientId
             $script:ConnectionType = $connectionDisplay.ConnectionType
             if ($context.Environment) {
                 $script:CloudEnvironment = $context.Environment

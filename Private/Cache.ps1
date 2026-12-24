@@ -55,9 +55,10 @@ function Get-InTUICacheKey {
         [switch]$All
     )
 
-    # Tenant and account keep one connection from being served another connection's data.
+    # Tenant, account and app keep one connection from being served another connection's data.
+    # The app ID matters because service principals can share a display name.
     # -All keeps a complete list apart from its first page.
-    $keySource = "$script:TenantId|$script:Account|$Method|$Uri|$Beta|$All"
+    $keySource = "$script:TenantId|$script:Account|$script:ConnectedClientId|$Method|$Uri|$Beta|$All"
     $bytes = [System.Text.Encoding]::UTF8.GetBytes($keySource)
     $hash = [System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)
     $hashString = [BitConverter]::ToString($hash) -replace '-', ''

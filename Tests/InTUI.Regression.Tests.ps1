@@ -81,6 +81,20 @@ Describe 'Response cache' {
         (Invoke-InTUIGraphRequest -Uri '/users/1').id | Should -Be 'tenant-b/other@b.example'
     }
 
+    It 'Should not share data between apps that have the same display name' {
+        Mock Invoke-MgGraphRequest { [pscustomobject]@{ id = $script:ConnectedClientId } }
+
+        try {
+            $script:ConnectedClientId = 'app-1'
+            $null = Invoke-InTUIGraphRequest -Uri '/users/1'
+            $script:ConnectedClientId = 'app-2'
+            (Invoke-InTUIGraphRequest -Uri '/users/1').id | Should -Be 'app-2'
+        }
+        finally {
+            $script:ConnectedClientId = $null
+        }
+    }
+
     It 'Should not return a first page when all pages are requested' {
         Mock Invoke-MgGraphRequest {
             if ($Uri -match 'page2') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 2 }) } }
@@ -308,6 +322,17 @@ Describe 'Defender views' {
 
         Show-InTUIComplianceOverview
         $script:Panels -join "`n" | Should -Match '70%'
+    }
+
+    It 'Should say so when only the compliance summary fails to load' {
+        Mock Invoke-InTUIGraphRequest { [pscustomobject]@{ enrolledDeviceCount = 10 } } -ParameterFilter { $Uri -like '*managedDeviceOverview' }
+        Mock Invoke-InTUIGraphRequest { $null } -ParameterFilter { $Uri -like '*deviceCompliancePolicyDeviceStateSummary' }
+        Mock Show-InTUIMenu { 'Back' }
+
+        Show-InTUIComplianceOverview
+        $text = $script:Panels -join "`n"
+        $text | Should -Match 'could not be loaded'
+        $text | Should -Not -Match '%'
     }
 }
 

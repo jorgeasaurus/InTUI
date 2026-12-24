@@ -184,6 +184,7 @@ function Connect-InTUIGraph {
         $script:TenantId = $context.TenantId
         $connectionDisplay = Get-InTUIGraphConnectionDisplay -Context $context -ClientId $ClientId -ClientCredential:$useClientCredential
         $script:Account = $connectionDisplay.Account
+        $script:ConnectedClientId = $context.ClientId
         $script:ConnectionType = $connectionDisplay.ConnectionType
         Write-InTUILog -Message "Connected to Microsoft Graph" -Context @{
             TenantId       = $context.TenantId

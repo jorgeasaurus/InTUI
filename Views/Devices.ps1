@@ -548,7 +548,12 @@ function Show-InTUIComplianceOverview {
                        ([int]($compSum.inGracePeriodCount ?? 0)) + ([int]($compSum.errorDeviceCount ?? 0))
 
     $compPercent = if ($totalCompliance -gt 0) { [Math]::Round(([int]($compSum.compliantDeviceCount ?? 0) / $totalCompliance) * 100, 1) } else { 0 }
-    $compBar = Get-InTUIProgressBar -Percentage $compPercent -Width 30
+    $compliantLine = if ($null -eq $compSum) {
+        '[yellow]Compliance data could not be loaded.[/]'
+    }
+    else {
+        "$(Get-InTUIProgressBar -Percentage $compPercent -Width 30) [white]$compPercent%[/] compliant"
+    }
 
     $osSum = $overview.deviceOperatingSystemSummary
 
@@ -561,7 +566,7 @@ function Show-InTUIComplianceOverview {
 [grey]- Dual Enrolled:[/]       [white bold]$($overview.dualEnrolledDeviceCount ?? 'N/A')[/]
 
 --- [grey dim]Compliance Status[/] ---
-$compBar [white]$compPercent%[/] compliant
+$compliantLine
 
 [green]-[/] Compliant          [white bold]$($compSum.compliantDeviceCount ?? 'N/A')[/]
 [red]-[/] Non-compliant      [white bold]$($compSum.nonCompliantDeviceCount ?? 'N/A')[/]
