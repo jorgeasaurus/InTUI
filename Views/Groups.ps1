@@ -176,9 +176,9 @@ function Show-InTUIGroupList {
         }
 
         if ($null -eq $groups -or $groups.Results.Count -eq 0) {
-            Show-InTUIWarning "No groups found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No groups found.')) {
+                $exitList = $true
+            }
             continue
         }
 

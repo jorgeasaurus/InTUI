@@ -567,7 +567,12 @@ function Invoke-InTUIGraphRequestWithRetry {
                 }
             }
 
-            if ($statusCode -in @(429, 503, 504) -and $attempt -lt $MaxRetries) {
+            $method = if ($RequestParams.Method) { [string]$RequestParams.Method } else { 'GET' }
+            $requestUri = [string]$RequestParams.Uri
+            $isIdempotentRead = ($method -eq 'GET') -or ($method -eq 'POST' -and $requestUri -match '/deviceManagement/reports/')
+            $canRetryTransient = ($statusCode -eq 429) -or ($statusCode -in @(503, 504) -and $isIdempotentRead)
+
+            if ($canRetryTransient -and $attempt -lt $MaxRetries) {
                 $attempt++
                 $delaySeconds = Get-InTUIGraphRetryDelaySeconds `
                     -ErrorRecord $_ `
@@ -577,7 +582,7 @@ function Invoke-InTUIGraphRequestWithRetry {
 
                 Write-InTUILog -Level 'WARN' -Message "Graph API HTTP $statusCode; retrying in ${delaySeconds}s (attempt $attempt of $MaxRetries)" -Context @{
                     Uri          = $RequestParams.Uri
-                    Method       = $RequestParams.Method
+                    Method       = $method
                     StatusCode   = $statusCode
                     DelaySeconds = $delaySeconds
                     Attempt      = $attempt

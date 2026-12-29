@@ -307,19 +307,42 @@ Describe 'Browser Auth Helpers' {
             }
 
             $base = $query['redirect_uri'].TrimEnd('/')
-            $script:BrowserAuthHttpClient = [System.Net.Http.HttpClient]::new()
-            $script:FaviconTask = $script:BrowserAuthHttpClient.GetAsync("$base/favicon.ico")
-            $script:BrowserAuthResponseTask = $script:BrowserAuthHttpClient.GetStringAsync("$base/?code=auth-code&state=$($query['state'])")
+            $callbackUrl = "$base/?code=auth-code&state=$($query['state'])"
+            $ps = [powershell]::Create()
+            $null = $ps.AddScript({
+                param($FaviconUrl, $CallbackUrl)
+                $client = [System.Net.Http.HttpClient]::new()
+                try {
+                    $faviconResp = $client.GetAsync($FaviconUrl).GetAwaiter().GetResult()
+                    $html = $client.GetStringAsync($CallbackUrl).GetAwaiter().GetResult()
+                    [pscustomobject]@{
+                        FaviconStatus = [int]$faviconResp.StatusCode
+                        Html          = $html
+                    }
+                }
+                finally {
+                    $client.Dispose()
+                }
+            }).AddArgument("$base/favicon.ico").AddArgument($callbackUrl)
+            $script:FaviconAsyncPs = $ps
+            $script:FaviconAsyncHandle = $ps.BeginInvoke()
         }
         Mock Invoke-InTUIBrowserAuthTokenRequest { return @{ access_token = 'token-after-favicon'; refresh_token = 'refresh-1'; expires_in = 3600 } }
 
-        $token = Get-InTUIBrowserAccessToken -Scopes @('User.Read') -EnvironmentConfig $script:CloudEnvironments['Global'] -TenantId 'tenant-id'
-        $faviconResponse = $script:FaviconTask.GetAwaiter().GetResult()
-        $html = $script:BrowserAuthResponseTask.GetAwaiter().GetResult()
+        try {
+            $token = Get-InTUIBrowserAccessToken -Scopes @('User.Read') -EnvironmentConfig $script:CloudEnvironments['Global'] -TenantId 'tenant-id'
+            $callbackResult = $script:FaviconAsyncPs.EndInvoke($script:FaviconAsyncHandle)[0]
+        }
+        finally {
+            if ($script:FaviconAsyncPs) {
+                $script:FaviconAsyncPs.Dispose()
+                $script:FaviconAsyncPs = $null
+            }
+        }
 
         $token | Should -Be 'token-after-favicon'
-        [int]$faviconResponse.StatusCode | Should -Be 404
-        $html | Should -Match 'Authentication Successful'
+        $callbackResult.FaviconStatus | Should -Be 404
+        $callbackResult.Html | Should -Match 'Authentication Successful'
     }
 
     It 'Should request offline_access and store browser refresh session state' {

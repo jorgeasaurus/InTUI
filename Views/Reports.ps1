@@ -98,9 +98,10 @@ function Show-InTUIStaleDevicesReport {
         }
 
         if ($null -eq $devices -or $devices.Results.Count -eq 0) {
-            Show-InTUIWarning "No stale devices found (threshold: $days days)."
-            Read-InTUIKey
-            return
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage "No stale devices found (threshold: $days days).")) {
+                return
+            }
+            continue
         }
 
         Write-InTUILog -Message "Stale devices found" -Context @{ Count = $devices.Results.Count; DaysThreshold = $days; Page = ($pageState.PageIndex + 1) }
@@ -182,9 +183,9 @@ function Show-InTUIAppInstallFailures {
         }
 
         if ($null -eq $apps -or $apps.Results.Count -eq 0) {
-            Show-InTUIWarning "No apps found."
-            Read-InTUIKey
-            $exitReport = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No apps found.')) {
+                $exitReport = $true
+            }
             continue
         }
 
@@ -584,9 +585,10 @@ function Show-InTUIStaleUsersReport {
         }
 
         if ($null -eq $users -or $users.Results.Count -eq 0) {
-            Show-InTUIWarning "No stale users found (threshold: $days days)."
-            Read-InTUIKey
-            return
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage "No stale users found (threshold: $days days).")) {
+                return
+            }
+            continue
         }
 
         Write-InTUILog -Message "Stale users found" -Context @{ Count = $users.Results.Count; DaysThreshold = $days; Page = ($pageState.PageIndex + 1) }

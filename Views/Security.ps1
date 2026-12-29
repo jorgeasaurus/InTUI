@@ -88,9 +88,9 @@ function Show-InTUISecurityBaselineList {
         }
 
         if ($null -eq $intents -or $intents.Results.Count -eq 0) {
-            Show-InTUIWarning "No security baselines found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No security baselines found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -701,8 +701,11 @@ function Show-InTUIDefenderOverview {
     Write-InTUILog -Message "Loading Defender overview"
 
     $data = Show-InTUILoading -Title "[red]Loading Defender status...[/]" -ScriptBlock {
-        # windowsProtectionState is a navigation property: expand it with pagination, and fall back per-device when omitted
-        $rawDevices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=contains(operatingSystem,'Windows')&`$select=id,deviceName&`$expand=windowsProtectionState&`$top=200" -Beta -All
+        # windowsProtectionState is a navigation property: try $expand with pagination, and fall back to an unexpanded list + per-device fetch if rejected
+        $rawDevices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=contains(operatingSystem,'Windows')&`$select=id,deviceName&`$expand=windowsProtectionState&`$top=200" -Beta -All -SuppressErrorOutput
+        if ($null -eq $rawDevices) {
+            $rawDevices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=contains(operatingSystem,'Windows')&`$select=id,deviceName&`$top=200" -Beta -All
+        }
 
         $deviceList = if ($null -eq $rawDevices -or $rawDevices -is [bool]) {
             @()

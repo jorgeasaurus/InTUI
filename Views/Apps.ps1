@@ -159,9 +159,9 @@ function Show-InTUIAppList {
         }
 
         if ($null -eq $apps -or $apps.Results.Count -eq 0) {
-            Show-InTUIWarning "No apps found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No apps found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -247,13 +247,13 @@ function ConvertTo-InTUIAppInstallState {
     if ([string]::IsNullOrWhiteSpace($text)) { return 'unknown' }
 
     switch -Regex ($text) {
-        '^(installed|1)$'               { return 'installed' }
-        '^(failed|2|installfailed)$'    { return 'failed' }
-        '^(notinstalled|3)$'            { return 'notInstalled' }
-        '^(uninstallfailed|4)$'         { return 'uninstallFailed' }
-        '^(pendinginstall|installpending|pending|5)$' { return 'pending' }
-        '^(notapplicable|6)$'           { return 'notApplicable' }
-        '^(available|7)$'               { return 'available' }
+        '^(installed|1|s1)$'                  { return 'installed' }
+        '^(failed|2|installfailed|s2)$'       { return 'failed' }
+        '^(notinstalled|3|s3)$'               { return 'notInstalled' }
+        '^(uninstallfailed|4|s4)$'            { return 'uninstallFailed' }
+        '^(pendinginstall|installpending|pending|5|s5)$' { return 'pending' }
+        '^(notapplicable|6|s6)$'              { return 'notApplicable' }
+        '^(available|7|s7)$'                  { return 'available' }
         default {
             if ($text.Length -eq 1) { return $text.ToLowerInvariant() }
             return ($text.Substring(0, 1).ToLowerInvariant() + $text.Substring(1))
@@ -327,7 +327,6 @@ function Get-InTUIAppDeviceInstallStatus {
         'AppVersion'
         'InstallState'
         'AppInstallState'
-        'AppInstallState_loc'
         'LastModifiedDateTime'
         'DeviceId'
         'ErrorCode'
@@ -336,7 +335,7 @@ function Get-InTUIAppDeviceInstallStatus {
 
     $safeAppId = ConvertTo-InTUISafeFilterValue -Value $AppId
     $reportRows = [System.Collections.Generic.List[object]]::new()
-    $reportSucceeded = $false
+    $reportComplete = $false
     $skip = 0
     $pageSize = 50
     $maxPages = 20
@@ -350,22 +349,23 @@ function Get-InTUIAppDeviceInstallStatus {
             orderBy = @()
         }
 
-        $response = Invoke-InTUIGraphRequest -Uri '/deviceManagement/reports/getDeviceInstallStatusReport' -Method POST -Body $reportBody -Beta -SuppressErrorOutput
+        $response = Invoke-InTUIGraphRequest -Uri '/deviceManagement/reports/retrieveDeviceAppInstallationStatusReport' -Method POST -Body $reportBody -Beta -SuppressErrorOutput
         if ($null -eq $response -or $response -is [bool]) {
+            $reportComplete = $false
             break
         }
 
-        $reportSucceeded = $true
         $converted = @(ConvertFrom-InTUIReportResponse -Response $response -DefaultFields $reportSelect)
         foreach ($row in $converted) {
-            $rawState = if (-not [string]::IsNullOrWhiteSpace([string]$row.AppInstallState_loc)) {
-                $row.AppInstallState_loc
-            }
-            elseif (-not [string]::IsNullOrWhiteSpace([string]$row.AppInstallState)) {
+            # Prefer non-localized canonical fields (AppInstallState / InstallState) over localized display strings
+            $rawState = if (-not [string]::IsNullOrWhiteSpace([string]$row.AppInstallState)) {
                 $row.AppInstallState
             }
-            else {
+            elseif ($null -ne $row.InstallState -and -not [string]::IsNullOrWhiteSpace([string]$row.InstallState)) {
                 $row.InstallState
+            }
+            else {
+                $row.PSObject.Properties['AppInstallState_loc']?.Value
             }
 
             $errorVal = if ($null -ne $row.ErrorCode -and [string]$row.ErrorCode -ne '0' -and -not [string]::IsNullOrWhiteSpace([string]$row.ErrorCode)) {
@@ -391,17 +391,18 @@ function Get-InTUIAppDeviceInstallStatus {
         }
 
         $totalRows = $response.PSObject.Properties['TotalRowCount']?.Value
-        if ($converted.Count -lt $pageSize -or ($null -ne $totalRows -and $reportRows.Count -ge [int]$totalRows)) {
+        if ($converted.Count -lt $pageSize -or ($null -ne $totalRows -and $reportRows.Count -ge [int]$totalRows) -or ($page -eq ($maxPages - 1))) {
+            $reportComplete = $true
             break
         }
         $skip += $pageSize
     }
 
-    if ($reportSucceeded) {
+    if ($reportComplete) {
         return @($reportRows)
     }
 
-    # Fallback when the reporting endpoint is unavailable or lacks permissions
+    # Fallback when the reporting endpoint is unavailable or a later report page fails
     $devices = Get-InTUIPagedResults -Uri '/deviceManagement/managedDevices' -Beta -PageSize 100 -Select 'id,deviceName,userId,userPrincipalName,osVersion,lastSyncDateTime'
     if ($null -eq $devices -or $devices.Results.Count -eq 0) {
         return @()

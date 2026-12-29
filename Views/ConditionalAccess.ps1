@@ -76,9 +76,9 @@ function Show-InTUIConditionalAccessPolicyList {
         }
 
         if ($null -eq $policies -or $policies.Results.Count -eq 0) {
-            Show-InTUIWarning "No Conditional Access policies found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No Conditional Access policies found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -338,9 +338,9 @@ function Show-InTUINamedLocationList {
         }
 
         if ($null -eq $locations -or $locations.Results.Count -eq 0) {
-            Show-InTUIWarning "No named locations found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No named locations found.')) {
+                $exitList = $true
+            }
             continue
         }
 

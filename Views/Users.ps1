@@ -105,9 +105,9 @@ function Show-InTUIUserList {
         }
 
         if ($null -eq $users -or $users.Results.Count -eq 0) {
-            Show-InTUIWarning "No users found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No users found.')) {
+                $exitList = $true
+            }
             continue
         }
 

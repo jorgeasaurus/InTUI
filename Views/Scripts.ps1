@@ -72,9 +72,9 @@ function Show-InTUIDeviceScriptList {
         }
 
         if ($null -eq $scripts -or $scripts.Results.Count -eq 0) {
-            Show-InTUIWarning "No device management scripts found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No device management scripts found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -358,9 +358,9 @@ function Show-InTUIRemediationList {
         }
 
         if ($null -eq $remediations -or $remediations.Results.Count -eq 0) {
-            Show-InTUIWarning "No proactive remediations found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No proactive remediations found.')) {
+                $exitList = $true
+            }
             continue
         }
 

@@ -96,9 +96,9 @@ function Show-InTUIAppProtectionPolicyList {
         }
 
         if ($null -eq $policies -or $policies.Results.Count -eq 0) {
-            Show-InTUIWarning "No $platformLabel app protection policies found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage "No $platformLabel app protection policies found.")) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -296,9 +296,9 @@ function Show-InTUIVppTokenList {
         }
 
         if ($null -eq $tokens -or $tokens.Results.Count -eq 0) {
-            Show-InTUIWarning "No VPP tokens found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No VPP tokens found.')) {
+                $exitList = $true
+            }
             continue
         }
 

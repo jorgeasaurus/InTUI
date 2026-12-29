@@ -83,6 +83,12 @@ function Show-InTUIAutopilotDeviceList {
         }
 
         if ((Test-InTUIAutopilotDeviceListError -ErrorInfo $script:LastGraphError)) {
+            if ($pageState.PageIndex -gt 0) {
+                Show-InTUIWarning "Failed to load Autopilot devices page $($pageState.PageIndex + 1). Graph returned: $($script:LastGraphError.Message)"
+                Read-InTUIKey
+                $pageState.PageIndex--
+                continue
+            }
             Show-InTUIWarning "Failed to load Autopilot devices. Graph returned: $($script:LastGraphError.Message)"
             Read-InTUIKey
             $exitList = $true
@@ -90,9 +96,9 @@ function Show-InTUIAutopilotDeviceList {
         }
 
         if ($null -eq $devices -or $devices.Results.Count -eq 0) {
-            Show-InTUIWarning "No Autopilot devices found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No Autopilot devices found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -254,9 +260,9 @@ function Show-InTUIAutopilotProfileList {
         }
 
         if ($null -eq $profiles -or $profiles.Results.Count -eq 0) {
-            Show-InTUIWarning "No Autopilot deployment profiles found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No Autopilot deployment profiles found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -444,9 +450,9 @@ function Show-InTUIEnrollmentConfigList {
         }
 
         if ($null -eq $configs -or $configs.Results.Count -eq 0) {
-            Show-InTUIWarning "No enrollment configurations found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No enrollment configurations found.')) {
+                $exitList = $true
+            }
             continue
         }
 

@@ -93,6 +93,37 @@ Describe 'Graph 429/503/504 retry and markup escaping' {
         @($script:RetryDelays) | Should -Be @(2, 4)
     }
 
+    It 'Should not retry mutating POST requests on HTTP 503 or 504' {
+        $script:CallCount = 0
+        Mock Invoke-MgGraphRequest {
+            $script:CallCount++
+            $PSCmdlet.ThrowTerminatingError((New-InTUITestHttpErrorRecord -StatusCode 504 -Message 'Gateway Timeout'))
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/managedDevices/d1/rebootNow' -Method POST -Beta
+
+        $result | Should -BeNullOrEmpty
+        $script:CallCount | Should -Be 1
+        @($script:RetryDelays).Count | Should -Be 0
+    }
+
+    It 'Should retry read-only report POST requests on HTTP 503' {
+        $script:CallCount = 0
+        Mock Invoke-MgGraphRequest {
+            $script:CallCount++
+            if ($script:CallCount -eq 1) {
+                $PSCmdlet.ThrowTerminatingError((New-InTUITestHttpErrorRecord -StatusCode 503 -Message 'Service Unavailable'))
+            }
+            return [pscustomobject]@{ Values = @() }
+        }
+
+        $result = Invoke-InTUIGraphRequest -Uri '/deviceManagement/reports/retrieveDeviceAppInstallationStatusReport' -Method POST -Body @{ top = 10 } -Beta
+
+        $result | Should -Not -BeNullOrEmpty
+        $script:CallCount | Should -Be 2
+        @($script:RetryDelays) | Should -Be @(2)
+    }
+
     It 'Should not retry non-transient HTTP 404 errors' {
         $script:CallCount = 0
         Mock Invoke-MgGraphRequest {
@@ -179,6 +210,32 @@ Describe 'Defender overview query, pagination, fallback, and malware classificat
         $script:Rows[0][0] | Should -Be 'WIN-MALWARE'
         $script:Rows[0][1] | Should -Be '[red bold]Malware Detected[/]'
         $script:CapturedUris | Should -Contain '/deviceManagement/managedDevices/d2/windowsProtectionState'
+    }
+
+    It 'Should fall back to unexpanded managedDevices list when $expand=windowsProtectionState fails' {
+        Mock Invoke-InTUIGraphRequest {
+            $script:CapturedUris.Add($Uri)
+            if ($Uri -match '\$expand=windowsProtectionState') {
+                return $null
+            }
+            if ($Uri -match '^/deviceManagement/managedDevices\?') {
+                return @(
+                    [pscustomobject]@{ id = 'd3'; deviceName = 'WIN-FALLBACK' }
+                )
+            }
+            if ($Uri -eq '/deviceManagement/managedDevices/d3/windowsProtectionState') {
+                return [pscustomobject]@{
+                    deviceState               = 'clean'
+                    realTimeProtectionEnabled = $true
+                }
+            }
+        }
+
+        Show-InTUIDefenderOverview
+
+        $panelText = $script:Panels -join "`n"
+        $panelText | Should -Match 'Clean:\[/\]\s+1 '
+        $script:CapturedUris | Should -Contain '/deviceManagement/managedDevices/d3/windowsProtectionState'
     }
 }
 
@@ -324,6 +381,35 @@ Describe 'Interactive list pagination' {
         $script:RequestedNextLinks[0] | Should -BeNullOrEmpty
         $script:RequestedNextLinks[1] | Should -Be 'https://graph.microsoft.com/beta/devices?page=2'
         $script:RequestedNextLinks[2] | Should -BeNullOrEmpty
+    }
+
+    It 'Should rewind to previous page instead of exiting when a later page returns empty or fails' {
+        foreach ($cmd in 'Clear-Host', 'Show-InTUIHeader', 'Show-InTUIBreadcrumb', 'Show-InTUIStatusBar', 'Show-InTUIWarning', 'Read-InTUIKey') { Mock $cmd { } }
+        Mock Show-InTUILoading { & $ScriptBlock }
+
+        Mock Get-InTUIPagedResults {
+            param($NextLink)
+            if ($NextLink -eq 'https://graph.microsoft.com/beta/devices?page=2') {
+                return @{ Results = @(); NextLink = $null; TotalCount = 0 }
+            }
+            return @{
+                Results    = @([pscustomobject]@{ id = 'd1'; deviceName = 'PC-1'; operatingSystem = 'Windows'; complianceState = 'compliant' })
+                NextLink   = 'https://graph.microsoft.com/beta/devices?page=2'
+                TotalCount = 2
+            }
+        }
+
+        $script:RewindMenuCalls = 0
+        Mock Show-InTUIMenu {
+            $script:RewindMenuCalls++
+            if ($script:RewindMenuCalls -eq 1) { return 'Next Page' }
+            return 'Back'
+        }
+
+        Show-InTUIDeviceList
+
+        $script:RewindMenuCalls | Should -Be 2
+        Should -Invoke Show-InTUIWarning -Times 1 -Exactly
     }
 }
 

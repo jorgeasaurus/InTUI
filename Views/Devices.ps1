@@ -137,9 +137,9 @@ function Show-InTUIDeviceList {
         }
 
         if ($null -eq $devices -or $devices.Results.Count -eq 0) {
-            Show-InTUIWarning "No devices found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No devices found.')) {
+                $exitList = $true
+            }
             continue
         }
 

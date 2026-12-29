@@ -286,6 +286,35 @@ function Update-InTUIPaginationState {
     return $false
 }
 
+function Resolve-InTUIEmptyPageResult {
+    <#
+    .SYNOPSIS
+        Handles empty or failed paged query results without exiting the view when on page 2+.
+        Returns $true when the caller should rewind and stay in the loop; $false when on page 1 and should exit.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [pscustomobject]$State,
+
+        [Parameter(Mandatory)]
+        [string]$EmptyMessage
+    )
+
+    if ($State.PageIndex -gt 0) {
+        $failedPage = $State.PageIndex + 1
+        Show-InTUIWarning "Could not load page $failedPage (no more items or request failed). Returning to page $($State.PageIndex)."
+        Read-InTUIKey
+        $State.PageIndex--
+        return $true
+    }
+
+    Show-InTUIWarning $EmptyMessage
+    Read-InTUIKey
+    return $false
+}
+
 function Read-InTUIKey {
     <#
     .SYNOPSIS
