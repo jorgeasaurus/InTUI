@@ -1,4 +1,4 @@
-﻿function Show-InTUIUsersView {
+function Show-InTUIUsersView {
     <#
     .SYNOPSIS
         Displays the Users management view mimicking the Intune Users blade.
@@ -64,6 +64,7 @@ function Show-InTUIUserList {
     )
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -95,6 +96,9 @@ function Show-InTUIUserList {
         if ($filters.Count -gt 0) {
             $params['Filter'] = $filters -join ' and '
         }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $users = Show-InTUILoading -Title "[yellow]Loading users...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
@@ -120,14 +124,17 @@ function Show-InTUIUserList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $userChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$users.NextLink)
 
-        Show-InTUIStatusBar -Total $users.TotalCount -Showing $filteredUsers.Count -FilterText $SearchTerm -HasMore:([bool]$users.NextLink)
+        Show-InTUIStatusBar -Total $users.TotalCount -Showing $filteredUsers.Count -FilterText $SearchTerm -HasMore:([bool]$users.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[yellow]Select a user[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $users.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]

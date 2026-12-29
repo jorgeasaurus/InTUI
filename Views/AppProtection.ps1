@@ -1,4 +1,4 @@
-﻿function Show-InTUIAppProtectionView {
+function Show-InTUIAppProtectionView {
     <#
     .SYNOPSIS
         Displays the App Protection management view for MAM policies, VPP tokens, and Win32 dependencies.
@@ -62,6 +62,7 @@ function Show-InTUIAppProtectionPolicyList {
     )
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     $platformUri = switch ($Platform) {
         'ios'     { '/deviceAppManagement/iosManagedAppProtections' }
@@ -86,6 +87,9 @@ function Show-InTUIAppProtectionPolicyList {
             PageSize = 25
             Select   = 'id,displayName,description,lastModifiedDateTime,createdDateTime'
         }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $policies = Show-InTUILoading -Title "[green]Loading $platformLabel app protection policies...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
@@ -106,14 +110,17 @@ function Show-InTUIAppProtectionPolicyList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $policyChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$policies.NextLink)
 
-        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink)
+        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[green]Select a policy[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $policies.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -267,6 +274,7 @@ function Show-InTUIVppTokenList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -278,6 +286,9 @@ function Show-InTUIVppTokenList {
             Beta     = $true
             PageSize = 25
             Select   = 'id,organizationName,appleId,state,tokenActionStatus,lastSyncDateTime,expirationDateTime,lastModifiedDateTime'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
         $tokens = Show-InTUILoading -Title "[green]Loading VPP tokens...[/]" -ScriptBlock {
@@ -312,20 +323,23 @@ function Show-InTUIVppTokenList {
                 catch { $null = $_ }
             }
 
-            $orgName = $token.organizationName ?? 'Unknown'
+            $orgName = ConvertTo-InTUISafeMarkup -Text ($token.organizationName ?? 'Unknown')
             $displayName = "[white]$orgName[/] [grey]| $($token.appleId) |[/] [$stateColor]$($token.state)[/] [grey]| Expires:[/] [$expiresColor]$expiresDisplay[/]"
             $tokenChoices += $displayName
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $tokenChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$tokens.NextLink)
 
-        Show-InTUIStatusBar -Total $tokens.TotalCount -Showing $tokens.Results.Count -HasMore:([bool]$tokens.NextLink)
+        Show-InTUIStatusBar -Total $tokens.TotalCount -Showing $tokens.Results.Count -HasMore:([bool]$tokens.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[green]Select a VPP token[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $tokens.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]

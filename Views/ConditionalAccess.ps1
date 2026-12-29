@@ -1,4 +1,4 @@
-﻿function Show-InTUIConditionalAccessView {
+function Show-InTUIConditionalAccessView {
     <#
     .SYNOPSIS
         Displays the Conditional Access view with policies, named locations, and sign-in logs.
@@ -54,6 +54,7 @@ function Show-InTUIConditionalAccessPolicyList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -65,6 +66,9 @@ function Show-InTUIConditionalAccessPolicyList {
             Beta     = $false
             PageSize = 25
             Select   = 'id,displayName,state,createdDateTime,modifiedDateTime'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
         $policies = Show-InTUILoading -Title "[DeepSkyBlue1]Loading Conditional Access policies...[/]" -ScriptBlock {
@@ -94,13 +98,16 @@ function Show-InTUIConditionalAccessPolicyList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $policyChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$policies.NextLink)
 
-        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink)
+        Show-InTUIStatusBar -Total $policies.TotalCount -Showing $policies.Results.Count -HasMore:([bool]$policies.NextLink) -Page ($pageState.PageIndex + 1)
         $selection = Show-InTUIMenu -Title "[DeepSkyBlue1]Select a policy[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $policies.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -309,6 +316,7 @@ function Show-InTUINamedLocationList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -320,6 +328,9 @@ function Show-InTUINamedLocationList {
             Beta     = $false
             PageSize = 25
             Select   = 'id,displayName,createdDateTime,modifiedDateTime'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
         $locations = Show-InTUILoading -Title "[DeepSkyBlue1]Loading named locations...[/]" -ScriptBlock {
@@ -347,14 +358,17 @@ function Show-InTUINamedLocationList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $locationChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$locations.NextLink)
 
-        Show-InTUIStatusBar -Total $locations.TotalCount -Showing $locations.Results.Count -HasMore:([bool]$locations.NextLink)
+        Show-InTUIStatusBar -Total $locations.TotalCount -Showing $locations.Results.Count -HasMore:([bool]$locations.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[DeepSkyBlue1]Select a named location[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $locations.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]

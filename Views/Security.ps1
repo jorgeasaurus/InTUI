@@ -1,4 +1,4 @@
-﻿function Show-InTUISecurityView {
+function Show-InTUISecurityView {
     <#
     .SYNOPSIS
         Displays the Security view with security baselines, endpoint protection, and BitLocker keys.
@@ -66,6 +66,7 @@ function Show-InTUISecurityBaselineList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -77,6 +78,9 @@ function Show-InTUISecurityBaselineList {
             Beta     = $true
             PageSize = 25
             Select   = 'id,displayName,description,lastModifiedDateTime,isAssigned'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
         $intents = Show-InTUILoading -Title "[red]Loading security baselines...[/]" -ScriptBlock {
@@ -100,14 +104,17 @@ function Show-InTUISecurityBaselineList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $intentChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$intents.NextLink)
 
-        Show-InTUIStatusBar -Total $intents.TotalCount -Showing $intents.Results.Count -HasMore:([bool]$intents.NextLink)
+        Show-InTUIStatusBar -Total $intents.TotalCount -Showing $intents.Results.Count -HasMore:([bool]$intents.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[red]Select a baseline[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $intents.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -694,10 +701,20 @@ function Show-InTUIDefenderOverview {
     Write-InTUILog -Message "Loading Defender overview"
 
     $data = Show-InTUILoading -Title "[red]Loading Defender status...[/]" -ScriptBlock {
-        # Get Windows devices with protection state
-        $devices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=contains(operatingSystem,'Windows')&`$select=id,deviceName,windowsProtectionState&`$top=200" -Beta
+        # windowsProtectionState is a navigation property: expand it with pagination, and fall back per-device when omitted
+        $rawDevices = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices?`$filter=contains(operatingSystem,'Windows')&`$select=id,deviceName&`$expand=windowsProtectionState&`$top=200" -Beta -All
 
-        if (-not $devices.value) {
+        $deviceList = if ($null -eq $rawDevices -or $rawDevices -is [bool]) {
+            @()
+        }
+        elseif ($null -ne $rawDevices.PSObject.Properties['value'] -and $null -ne $rawDevices.value) {
+            @($rawDevices.value)
+        }
+        else {
+            @($rawDevices)
+        }
+
+        if ($deviceList.Count -eq 0) {
             return $null
         }
 
@@ -714,16 +731,32 @@ function Show-InTUIDefenderOverview {
                 Clean = 0
                 ActionPending = 0
                 Critical = 0
+                MalwareDetected = 0
                 Unknown = 0
             }
             DevicesNeedingAttention = @()
         }
 
-        foreach ($device in $devices.value) {
-            if (-not $device.windowsProtectionState) { continue }
+        foreach ($device in $deviceList) {
+            if ($null -eq $device) { continue }
+
+            $defender = $device.windowsProtectionState
+            if ($null -eq $defender -and -not [string]::IsNullOrWhiteSpace([string]$device.id)) {
+                $fetched = Invoke-InTUIGraphRequest -Uri "/deviceManagement/managedDevices/$($device.id)/windowsProtectionState" -Beta -SuppressErrorOutput
+                if ($null -ne $fetched -and $fetched -isnot [bool]) {
+                    $defender = $fetched
+                }
+            }
+
+            if ($null -eq $defender -or $defender -is [bool]) { continue }
+
+            $deviceEntry = [pscustomobject]@{
+                id                     = $device.id
+                deviceName             = $device.deviceName
+                windowsProtectionState = $defender
+            }
 
             $stats.Total++
-            $defender = $device.windowsProtectionState
 
             if ($defender.realTimeProtectionEnabled) { $stats.RTPEnabled++ } else { $stats.RTPDisabled++ }
             if ($defender.malwareProtectionEnabled) { $stats.MalwareProtectionEnabled++ }
@@ -731,11 +764,12 @@ function Show-InTUIDefenderOverview {
             if ($defender.rebootRequired) { $stats.RebootRequired++ }
             if ($defender.fullScanRequired) { $stats.FullScanRequired++ }
 
-            # deviceState can list several values, such as "fullScanPending,rebootPending"
+            # deviceState can list several values, such as "fullScanPending,rebootPending" or "malwareDetected"
             switch -Wildcard ([string]$defender.deviceState) {
                 'clean'      { $stats.HealthStates.Clean++; break }
-                '*critical*' { $stats.HealthStates.Critical++; $stats.DevicesNeedingAttention += $device; break }
-                '*Pending*'  { $stats.HealthStates.ActionPending++; $stats.DevicesNeedingAttention += $device; break }
+                '*malware*'  { $stats.HealthStates.MalwareDetected++; $stats.DevicesNeedingAttention += $deviceEntry; break }
+                '*critical*' { $stats.HealthStates.Critical++; $stats.DevicesNeedingAttention += $deviceEntry; break }
+                '*Pending*'  { $stats.HealthStates.ActionPending++; $stats.DevicesNeedingAttention += $deviceEntry; break }
                 default      { $stats.HealthStates.Unknown++ }
             }
         }
@@ -779,10 +813,11 @@ function Show-InTUIDefenderOverview {
 
     # Device Health Panel
     $healthContent = @"
-[green]Clean:[/]           $($data.HealthStates.Clean) devices
-[yellow]Action pending:[/]  $($data.HealthStates.ActionPending) devices
-[red bold]Critical:[/]        $($data.HealthStates.Critical) devices
-[grey]Unknown:[/]         $($data.HealthStates.Unknown) devices
+[green]Clean:[/]            $($data.HealthStates.Clean) devices
+[yellow]Action pending:[/]   $($data.HealthStates.ActionPending) devices
+[red bold]Critical:[/]         $($data.HealthStates.Critical) devices
+[red bold]Malware detected:[/] $($data.HealthStates.MalwareDetected) devices
+[grey]Unknown:[/]          $($data.HealthStates.Unknown) devices
 "@
 
     Show-InTUIPanel -Title "[red]Device Health[/]" -Content $healthContent -BorderColor Red
@@ -795,7 +830,7 @@ function Show-InTUIDefenderOverview {
         foreach ($device in $data.DevicesNeedingAttention) {
             $healthState = Get-InTUIDefenderStateDisplay -State $device.windowsProtectionState.deviceState
             $rows += , @(
-                ($device.deviceName ?? 'N/A'),
+                (ConvertTo-InTUISafeMarkup -Text ($device.deviceName ?? 'N/A')),
                 $healthState
             )
         }

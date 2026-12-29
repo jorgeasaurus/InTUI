@@ -1,4 +1,4 @@
-﻿function Show-InTUIDevicesView {
+function Show-InTUIDevicesView {
     <#
     .SYNOPSIS
         Displays the Devices management view mimicking the Intune Devices blade.
@@ -20,6 +20,7 @@
             'macOS Devices',
             'Android Devices',
             'Compliance Overview',
+            'Bulk Device Actions',
             'Search Device',
             '-------------',
             'Back to Home'
@@ -47,6 +48,9 @@
             }
             'Compliance Overview' {
                 Show-InTUIComplianceOverview
+            }
+            'Bulk Device Actions' {
+                Invoke-InTUIBulkDeviceAction
             }
             'Search Device' {
                 $searchTerm = Read-InTUITextInput -Message "[blue]Search devices by name[/]"
@@ -83,6 +87,7 @@ function Show-InTUIDeviceList {
     )
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -123,6 +128,9 @@ function Show-InTUIDeviceList {
         if ($filter.Count -gt 0) {
             $params['Filter'] = $filter -join ' and '
         }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $devices = Show-InTUILoading -Title "[blue]Loading devices...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
@@ -143,19 +151,22 @@ function Show-InTUIDeviceList {
             $lastSync = Format-InTUIDate -DateString $device.lastSyncDateTime
             $owner = if ($device.userPrincipalName) { $device.userPrincipalName.Split('@')[0] } else { 'Unassigned' }
 
-            $displayName = "$icon $($device.deviceName) [$compColor]($compliance)[/] [grey]| $owner | $lastSync[/]"
+            $displayName = "$icon $(ConvertTo-InTUISafeMarkup -Text $device.deviceName) [$compColor]($compliance)[/] [grey]| $owner | $lastSync[/]"
             $deviceChoices += $displayName
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $deviceChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$devices.NextLink)
 
-        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText ($OSFilter ? $OSFilter : $SearchTerm) -HasMore:([bool]$devices.NextLink)
+        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText ($OSFilter ? $OSFilter : $SearchTerm) -HasMore:([bool]$devices.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[blue]Select a device[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $devices.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -623,8 +634,9 @@ function Get-InTUIDefenderStateDisplay {
     switch -Wildcard ($State) {
         ''           { return '[grey]Unknown[/]' }
         'clean'      { return '[green]Clean[/]' }
+        '*malware*'  { return '[red bold]Malware Detected[/]' }
         '*critical*' { return '[red bold]Critical[/]' }
-        default      { return "[yellow]$State[/]" }
+        default      { return "[yellow]$(ConvertTo-InTUISafeMarkup -Text $State)[/]" }
     }
 }
 

@@ -1,4 +1,4 @@
-﻿$script:TenantProfilePath = Join-Path $HOME '.intui_tenants.json'
+$script:TenantProfilePath = Join-Path $HOME '.intui_tenants.json'
 
 function Get-InTUITenantProfiles {
     <#
@@ -125,7 +125,7 @@ function Show-InTUITenantSwitcher {
     $menuChoices = @('Save Current Tenant', 'Back')
     if ($profiles.Count -gt 0) {
         $choiceMap = Get-InTUIChoiceMap -Choices $choices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + $menuChoices)
+        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Save Current Tenant' + 'Remove Saved Profile' + 'Back')
     }
 
     $selection = Show-InTUIMenu -Title "[blue]Tenant Profiles[/]" -Choices $menuChoices
@@ -135,6 +135,26 @@ function Show-InTUITenantSwitcher {
     if ($selection -eq 'Save Current Tenant') {
         Save-InTUITenantProfile
         Read-InTUIKey
+        return
+    }
+
+    if ($selection -eq 'Remove Saved Profile' -and $profiles.Count -gt 0) {
+        $removeChoices = @($choiceMap.Choices + '─────────────' + 'Cancel')
+        $toRemoveSelection = Show-InTUIMenu -Title "[yellow]Select profile to remove[/]" -Choices $removeChoices
+        if (-not $toRemoveSelection -or $toRemoveSelection -eq 'Cancel' -or $toRemoveSelection -eq '─────────────') {
+            return
+        }
+
+        $removeIdx = $choiceMap.IndexMap[$toRemoveSelection]
+        if ($null -ne $removeIdx -and $removeIdx -lt $profiles.Count) {
+            $toRemove = $profiles[$removeIdx]
+            $confirm = Show-InTUIConfirm -Message "[yellow]Remove saved profile '$(ConvertTo-InTUISafeMarkup -Text $toRemove.Label)'?[/]"
+            if ($confirm) {
+                Remove-InTUITenantProfile -TenantId $toRemove.TenantId -Environment $toRemove.Environment
+                Show-InTUISuccess "Profile '$($toRemove.Label)' removed."
+                Read-InTUIKey
+            }
+        }
         return
     }
 

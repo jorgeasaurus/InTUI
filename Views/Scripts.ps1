@@ -1,4 +1,4 @@
-﻿function Show-InTUIScriptsView {
+function Show-InTUIScriptsView {
     <#
     .SYNOPSIS
         Displays the Scripts & Remediations view with navigation to device scripts and proactive remediations.
@@ -50,6 +50,7 @@ function Show-InTUIDeviceScriptList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -61,6 +62,9 @@ function Show-InTUIDeviceScriptList {
             Beta     = $true
             PageSize = 25
             Select   = 'id,displayName,description,lastModifiedDateTime,createdDateTime,fileName,runAsAccount,enforceSignatureCheck'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
         $scripts = Show-InTUILoading -Title "[yellow]Loading device management scripts...[/]" -ScriptBlock {
@@ -84,14 +88,17 @@ function Show-InTUIDeviceScriptList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $scriptChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$scripts.NextLink)
 
-        Show-InTUIStatusBar -Total $scripts.TotalCount -Showing $scripts.Results.Count -HasMore:([bool]$scripts.NextLink)
+        Show-InTUIStatusBar -Total $scripts.TotalCount -Showing $scripts.Results.Count -HasMore:([bool]$scripts.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[yellow]Select a script[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $scripts.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -329,6 +336,7 @@ function Show-InTUIRemediationList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -340,6 +348,9 @@ function Show-InTUIRemediationList {
             Beta     = $true
             PageSize = 25
             Select   = 'id,displayName,description,lastModifiedDateTime,createdDateTime,isGlobalScript,publisher'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
         $remediations = Show-InTUILoading -Title "[yellow]Loading proactive remediations...[/]" -ScriptBlock {
@@ -364,14 +375,17 @@ function Show-InTUIRemediationList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $remediationChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$remediations.NextLink)
 
-        Show-InTUIStatusBar -Total $remediations.TotalCount -Showing $remediations.Results.Count -HasMore:([bool]$remediations.NextLink)
+        Show-InTUIStatusBar -Total $remediations.TotalCount -Showing $remediations.Results.Count -HasMore:([bool]$remediations.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[yellow]Select a remediation[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $remediations.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]

@@ -1,4 +1,4 @@
-﻿function Show-InTUIReportsView {
+function Show-InTUIReportsView {
     <#
     .SYNOPSIS
         Displays the Reports view with stale devices, app install failures, and license utilization.
@@ -78,47 +78,75 @@ function Show-InTUIStaleDevicesReport {
     Write-InTUILog -Message "Running stale devices report" -Context @{ DaysThreshold = $days }
 
     $cutoff = [DateTime]::UtcNow.AddDays(-$days).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $pageState = New-InTUIPaginationState
+    $exitReport = $false
 
-    $devices = Show-InTUILoading -Title "[DarkOrange]Loading stale devices...[/]" -ScriptBlock {
-        Get-InTUIPagedResults -Uri '/deviceManagement/managedDevices' -Beta -PageSize 50 `
-            -Filter "lastSyncDateTime le $cutoff" `
-            -Select 'id,deviceName,operatingSystem,lastSyncDateTime,userPrincipalName,complianceState,managedDeviceOwnerType'
-    }
-
-    if ($null -eq $devices -or $devices.Results.Count -eq 0) {
-        Show-InTUIWarning "No stale devices found (threshold: $days days)."
-        Read-InTUIKey
-        return
-    }
-
-    Write-InTUILog -Message "Stale devices found" -Context @{ Count = $devices.Results.Count; DaysThreshold = $days }
-
-    $rows = @()
-    foreach ($device in $devices.Results) {
-        $daysSinceSync = ([DateTime]::UtcNow - (ConvertTo-InTUIUtcDateTime -Value $device.lastSyncDateTime)).Days
-        $lastSync = Format-InTUIDate -DateString $device.lastSyncDateTime
-
-        $compColor = switch ($device.complianceState) {
-            'compliant'    { 'green' }
-            'noncompliant' { 'red' }
-            default        { 'yellow' }
+    while (-not $exitReport) {
+        $params = @{
+            Uri      = '/deviceManagement/managedDevices'
+            Beta     = $true
+            PageSize = 50
+            Filter   = "lastSyncDateTime le $cutoff"
+            Select   = 'id,deviceName,operatingSystem,lastSyncDateTime,userPrincipalName,complianceState,managedDeviceOwnerType'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
         }
 
-        $user = if ($device.userPrincipalName) { $device.userPrincipalName } else { 'Unassigned' }
+        $devices = Show-InTUILoading -Title "[DarkOrange]Loading stale devices...[/]" -ScriptBlock {
+            Get-InTUIPagedResults @params
+        }
 
-        $rows += , @(
-            $device.deviceName,
-            ($device.operatingSystem ?? 'N/A'),
-            $lastSync,
-            "$daysSinceSync",
-            $user,
-            "[$compColor]$($device.complianceState)[/]"
-        )
+        if ($null -eq $devices -or $devices.Results.Count -eq 0) {
+            Show-InTUIWarning "No stale devices found (threshold: $days days)."
+            Read-InTUIKey
+            return
+        }
+
+        Write-InTUILog -Message "Stale devices found" -Context @{ Count = $devices.Results.Count; DaysThreshold = $days; Page = ($pageState.PageIndex + 1) }
+
+        $rows = @()
+        foreach ($device in $devices.Results) {
+            $daysSinceSync = ([DateTime]::UtcNow - (ConvertTo-InTUIUtcDateTime -Value $device.lastSyncDateTime)).Days
+            $lastSync = Format-InTUIDate -DateString $device.lastSyncDateTime
+
+            $compColor = switch ($device.complianceState) {
+                'compliant'    { 'green' }
+                'noncompliant' { 'red' }
+                default        { 'yellow' }
+            }
+
+            $user = if ($device.userPrincipalName) { $device.userPrincipalName } else { 'Unassigned' }
+
+            $rows += , @(
+                $device.deviceName,
+                ($device.operatingSystem ?? 'N/A'),
+                $lastSync,
+                "$daysSinceSync",
+                $user,
+                "[$compColor]$($device.complianceState)[/]"
+            )
+        }
+
+        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText "Stale > $days days" -HasMore:([bool]$devices.NextLink) -Page ($pageState.PageIndex + 1)
+
+        Show-InTUISortableTable -Title "Stale Devices Report" -Columns @('Device Name', 'OS', 'Last Sync', 'Days Since Sync', 'User', 'Compliance') -Rows $rows -BorderColor DarkOrange
+
+        if ($pageState.PageIndex -gt 0 -or $devices.NextLink) {
+            $navChoices = @()
+            if ($pageState.PageIndex -gt 0) { $navChoices += 'Previous Page' }
+            if ($devices.NextLink) { $navChoices += 'Next Page' }
+            $navChoices += 'Back'
+
+            $navSelection = Show-InTUIMenu -Title "[DarkOrange]Stale Devices Pages[/]" -Choices $navChoices
+            if (-not (Update-InTUIPaginationState -State $pageState -Selection $navSelection -NextLink $devices.NextLink)) {
+                $exitReport = $true
+            }
+        }
+        else {
+            $exitReport = $true
+        }
     }
-
-    Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -FilterText "Stale > $days days" -HasMore:([bool]$devices.NextLink)
-
-    Show-InTUISortableTable -Title "Stale Devices Report" -Columns @('Device Name', 'OS', 'Last Sync', 'Days Since Sync', 'User', 'Compliance') -Rows $rows -BorderColor DarkOrange
 }
 
 function Show-InTUIAppInstallFailures {
@@ -130,6 +158,7 @@ function Show-InTUIAppInstallFailures {
     param()
 
     $exitReport = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitReport) {
         Clear-Host
@@ -138,9 +167,18 @@ function Show-InTUIAppInstallFailures {
 
         Write-InTUILog -Message "Loading apps for install failure report"
 
+        $params = @{
+            Uri      = '/deviceAppManagement/mobileApps'
+            Beta     = $true
+            PageSize = 50
+            Select   = 'id,displayName'
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
+
         $apps = Show-InTUILoading -Title "[DarkOrange]Loading apps...[/]" -ScriptBlock {
-            Get-InTUIPagedResults -Uri '/deviceAppManagement/mobileApps' -Beta -PageSize 50 `
-                -Select 'id,displayName'
+            Get-InTUIPagedResults @params
         }
 
         if ($null -eq $apps -or $apps.Results.Count -eq 0) {
@@ -157,14 +195,17 @@ function Show-InTUIAppInstallFailures {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $appChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$apps.NextLink)
 
-        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count -HasMore:([bool]$apps.NextLink)
+        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count -HasMore:([bool]$apps.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[DarkOrange]Select an app to check failures[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitReport = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $apps.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -522,43 +563,70 @@ function Show-InTUIStaleUsersReport {
     Write-InTUILog -Message "Running stale users report" -Context @{ DaysThreshold = $days }
 
     $cutoff = [DateTime]::UtcNow.AddDays(-$days).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $pageState = New-InTUIPaginationState
+    $exitReport = $false
 
-    $users = Show-InTUILoading -Title "[DarkOrange]Loading stale users...[/]" -ScriptBlock {
-        Get-InTUIPagedResults -Uri '/users' -PageSize 50 `
-            -Filter "signInActivity/lastSignInDateTime le $cutoff" `
-            -Select 'id,displayName,userPrincipalName,signInActivity,assignedLicenses' `
-            -Headers @{ ConsistencyLevel = 'eventual' } `
-            -IncludeCount
+    while (-not $exitReport) {
+        $params = @{
+            Uri          = '/users'
+            PageSize     = 50
+            Filter       = "signInActivity/lastSignInDateTime le $cutoff"
+            Select       = 'id,displayName,userPrincipalName,signInActivity,assignedLicenses'
+            Headers      = @{ ConsistencyLevel = 'eventual' }
+            IncludeCount = $true
+        }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
+
+        $users = Show-InTUILoading -Title "[DarkOrange]Loading stale users...[/]" -ScriptBlock {
+            Get-InTUIPagedResults @params
+        }
+
+        if ($null -eq $users -or $users.Results.Count -eq 0) {
+            Show-InTUIWarning "No stale users found (threshold: $days days)."
+            Read-InTUIKey
+            return
+        }
+
+        Write-InTUILog -Message "Stale users found" -Context @{ Count = $users.Results.Count; DaysThreshold = $days; Page = ($pageState.PageIndex + 1) }
+
+        $rows = @()
+        foreach ($user in $users.Results) {
+            $lastSignIn = $user.signInActivity.lastSignInDateTime
+            $daysSince = if ($lastSignIn) {
+                ([DateTime]::UtcNow - (ConvertTo-InTUIUtcDateTime -Value $lastSignIn)).Days
+            } else { 'Never' }
+
+            $formattedDate = Format-InTUIDate -DateString $lastSignIn
+            $licenseCount = if ($user.assignedLicenses) { @($user.assignedLicenses).Count } else { 0 }
+
+            $rows += , @(
+                ($user.displayName ?? 'N/A'),
+                ($user.userPrincipalName ?? 'N/A'),
+                $formattedDate,
+                "$daysSince",
+                "$licenseCount"
+            )
+        }
+
+        Show-InTUIStatusBar -Total $users.TotalCount -Showing $users.Results.Count -FilterText "Stale > $days days" -HasMore:([bool]$users.NextLink) -Page ($pageState.PageIndex + 1)
+
+        Show-InTUISortableTable -Title "Stale Users Report" -Columns @('Display Name', 'UPN', 'Last Sign-In', 'Days Since', 'Licenses') -Rows $rows -BorderColor DarkOrange
+
+        if ($pageState.PageIndex -gt 0 -or $users.NextLink) {
+            $navChoices = @()
+            if ($pageState.PageIndex -gt 0) { $navChoices += 'Previous Page' }
+            if ($users.NextLink) { $navChoices += 'Next Page' }
+            $navChoices += 'Back'
+
+            $navSelection = Show-InTUIMenu -Title "[DarkOrange]Stale Users Pages[/]" -Choices $navChoices
+            if (-not (Update-InTUIPaginationState -State $pageState -Selection $navSelection -NextLink $users.NextLink)) {
+                $exitReport = $true
+            }
+        }
+        else {
+            $exitReport = $true
+        }
     }
-
-    if ($null -eq $users -or $users.Results.Count -eq 0) {
-        Show-InTUIWarning "No stale users found (threshold: $days days)."
-        Read-InTUIKey
-        return
-    }
-
-    Write-InTUILog -Message "Stale users found" -Context @{ Count = $users.Results.Count; DaysThreshold = $days }
-
-    $rows = @()
-    foreach ($user in $users.Results) {
-        $lastSignIn = $user.signInActivity.lastSignInDateTime
-        $daysSince = if ($lastSignIn) {
-            ([DateTime]::UtcNow - (ConvertTo-InTUIUtcDateTime -Value $lastSignIn)).Days
-        } else { 'Never' }
-
-        $formattedDate = Format-InTUIDate -DateString $lastSignIn
-        $licenseCount = if ($user.assignedLicenses) { @($user.assignedLicenses).Count } else { 0 }
-
-        $rows += , @(
-            ($user.displayName ?? 'N/A'),
-            ($user.userPrincipalName ?? 'N/A'),
-            $formattedDate,
-            "$daysSince",
-            "$licenseCount"
-        )
-    }
-
-    Show-InTUIStatusBar -Total $users.TotalCount -Showing $users.Results.Count -FilterText "Stale > $days days" -HasMore:([bool]$users.NextLink)
-
-    Show-InTUISortableTable -Title "Stale Users Report" -Columns @('Display Name', 'UPN', 'Last Sign-In', 'Days Since', 'Licenses') -Rows $rows -BorderColor DarkOrange
 }

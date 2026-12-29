@@ -61,6 +61,12 @@ function Start-InTUI {
             if ($parts.Count -ne 2) { continue }
             $key = $parts[0].Trim()
             $val = $parts[1].Trim()
+            if ($val.Length -ge 2 -and (
+                    ($val.StartsWith('"') -and $val.EndsWith('"')) -or
+                    ($val.StartsWith("'") -and $val.EndsWith("'"))
+                )) {
+                $val = $val.Substring(1, $val.Length - 2)
+            }
             switch ($key) {
                 'TENANT_ID'     { if (-not $TenantId) { $TenantId = $val } }
                 'CLIENT_ID'     { if (-not $ClientId) { $ClientId = $val } }

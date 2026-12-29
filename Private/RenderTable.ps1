@@ -24,12 +24,18 @@ function Render-InTUITable {
     $innerWidth = Get-InTUIConsoleInnerWidth
 
     $borderAnsi = switch ($BorderColor.ToLower()) {
-        'blue'   { $palette.Blue }
-        'green'  { $palette.Green }
-        'red'    { $palette.Red }
-        'yellow' { $palette.Yellow }
-        'cyan'   { $palette.Cyan }
-        default  { $palette.Blue }
+        'blue'       { $palette.Blue }
+        'green'      { $palette.Green }
+        'red'        { $palette.Red }
+        'yellow'     { $palette.Yellow }
+        'cyan'       { $palette.Cyan }
+        'cyan1'      { $palette.Cyan }
+        'darkorange' { $palette.Peach }
+        'orange'     { $palette.Peach }
+        'orange1'    { $palette.Peach }
+        'grey'       { $palette.Grey }
+        'mauve'      { $palette.Mauve }
+        default      { $palette.Blue }
     }
 
     $colCount = $Columns.Count

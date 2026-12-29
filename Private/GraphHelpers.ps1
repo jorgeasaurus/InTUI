@@ -196,7 +196,7 @@ function Connect-InTUIGraph {
     }
     catch {
         Write-InTUILog -Level 'ERROR' -Message "Failed to connect to Microsoft Graph: $($_.Exception.Message)"
-        Write-InTUIText "[red]Failed to connect to Microsoft Graph: $($_.Exception.Message)[/]"
+        Write-InTUIText "[red]Failed to connect to Microsoft Graph: $(ConvertTo-InTUISafeMarkup -Text $_.Exception.Message)[/]"
         return $false
     }
 }
@@ -410,10 +410,192 @@ function Get-InTUIGraphErrorMessage {
     }
 }
 
+function Get-InTUIGraphRetryStatusCode {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+
+    $rawStatus = $ErrorRecord.Exception.Response?.StatusCode
+    if ($null -eq $rawStatus) {
+        $rawStatus = $ErrorRecord.Exception.PSObject.Properties['StatusCode']?.Value
+    }
+    if ($null -eq $rawStatus) {
+        return $null
+    }
+
+    if ($rawStatus -is [int]) {
+        return $rawStatus
+    }
+    if ($rawStatus -is [System.Net.HttpStatusCode]) {
+        return [int]$rawStatus
+    }
+
+    $parsedInt = 0
+    if ([int]::TryParse([string]$rawStatus, [ref]$parsedInt)) {
+        return $parsedInt
+    }
+
+    $parsedEnum = [System.Net.HttpStatusCode]::OK
+    if ([System.Enum]::TryParse([System.Net.HttpStatusCode], [string]$rawStatus, $true, [ref]$parsedEnum)) {
+        return [int]$parsedEnum
+    }
+
+    return $null
+}
+
+function Get-InTUIGraphRetryDelaySeconds {
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Management.Automation.ErrorRecord]$ErrorRecord,
+
+        [Parameter(Mandatory)]
+        [int]$Attempt,
+
+        [Parameter()]
+        [int]$BaseDelaySeconds = 2,
+
+        [Parameter()]
+        [int]$MaxDelaySeconds = 60
+    )
+
+    $headers = $ErrorRecord.Exception.Response?.Headers
+    if ($null -ne $headers) {
+        $retryAfterProp = $headers.PSObject.Properties['RetryAfter']?.Value
+        if ($null -ne $retryAfterProp) {
+            if ($null -ne $retryAfterProp.Delta) {
+                $deltaSeconds = [int][math]::Ceiling($retryAfterProp.Delta.TotalSeconds)
+                return [math]::Max(1, [math]::Min($MaxDelaySeconds, $deltaSeconds))
+            }
+            if ($null -ne $retryAfterProp.Date) {
+                $dateSeconds = [int][math]::Ceiling(($retryAfterProp.Date - [DateTimeOffset]::UtcNow).TotalSeconds)
+                return [math]::Max(1, [math]::Min($MaxDelaySeconds, $dateSeconds))
+            }
+        }
+
+        $headerValue = $null
+        if ($headers -is [System.Collections.IDictionary]) {
+            foreach ($key in $headers.Keys) {
+                if ([string]$key -ieq 'Retry-After') {
+                    $headerValue = $headers[$key]
+                    break
+                }
+            }
+        }
+        elseif ($headers -is [System.Net.Http.Headers.HttpHeaders]) {
+            $values = $null
+            if ($headers.TryGetValues('Retry-After', [ref]$values)) {
+                $headerValue = @($values)[0]
+            }
+        }
+        else {
+            try {
+                $headerValue = $headers['Retry-After']
+            }
+            catch {
+                $null = $_
+            }
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace([string]$headerValue)) {
+            $parsedSeconds = 0
+            if ([int]::TryParse(([string]$headerValue).Trim(), [ref]$parsedSeconds)) {
+                return [math]::Max(1, [math]::Min($MaxDelaySeconds, $parsedSeconds))
+            }
+
+            $parsedDate = [DateTimeOffset]::MinValue
+            if ([DateTimeOffset]::TryParse(([string]$headerValue).Trim(), [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$parsedDate)) {
+                $dateSeconds = [int][math]::Ceiling(($parsedDate - [DateTimeOffset]::UtcNow).TotalSeconds)
+                return [math]::Max(1, [math]::Min($MaxDelaySeconds, $dateSeconds))
+            }
+        }
+    }
+
+    $backoffSeconds = [int]($BaseDelaySeconds * [math]::Pow(2, [math]::Max(0, $Attempt - 1)))
+    return [math]::Max(1, [math]::Min($MaxDelaySeconds, $backoffSeconds))
+}
+
+function Wait-InTUIRetryDelay {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [int]$Seconds
+    )
+
+    if ($Seconds -gt 0) {
+        Start-Sleep -Seconds $Seconds
+    }
+}
+
+function Invoke-InTUIGraphRequestWithRetry {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [hashtable]$RequestParams,
+
+        [Parameter()]
+        [int]$MaxRetries = 3,
+
+        [Parameter()]
+        [int]$BaseDelaySeconds = 2,
+
+        [Parameter()]
+        [int]$MaxRetryDelaySeconds = 60
+    )
+
+    if (Get-Command -Name 'Update-InTUIBrowserGraphTokenIfNeeded' -ErrorAction SilentlyContinue) {
+        $null = Update-InTUIBrowserGraphTokenIfNeeded
+    }
+
+    $attempt = 0
+    $refreshedAfterUnauthorized = $false
+
+    while ($true) {
+        try {
+            return (Invoke-MgGraphRequest @RequestParams)
+        }
+        catch {
+            $statusCode = Get-InTUIGraphRetryStatusCode -ErrorRecord $_
+
+            if ($statusCode -eq 401 -and -not $refreshedAfterUnauthorized -and (Get-Command -Name 'Update-InTUIBrowserGraphTokenIfNeeded' -ErrorAction SilentlyContinue)) {
+                $refreshedAfterUnauthorized = $true
+                if (Update-InTUIBrowserGraphTokenIfNeeded -Force) {
+                    continue
+                }
+            }
+
+            if ($statusCode -in @(429, 503, 504) -and $attempt -lt $MaxRetries) {
+                $attempt++
+                $delaySeconds = Get-InTUIGraphRetryDelaySeconds `
+                    -ErrorRecord $_ `
+                    -Attempt $attempt `
+                    -BaseDelaySeconds $BaseDelaySeconds `
+                    -MaxDelaySeconds $MaxRetryDelaySeconds
+
+                Write-InTUILog -Level 'WARN' -Message "Graph API HTTP $statusCode; retrying in ${delaySeconds}s (attempt $attempt of $MaxRetries)" -Context @{
+                    Uri          = $RequestParams.Uri
+                    Method       = $RequestParams.Method
+                    StatusCode   = $statusCode
+                    DelaySeconds = $delaySeconds
+                    Attempt      = $attempt
+                }
+
+                Wait-InTUIRetryDelay -Seconds $delaySeconds
+                continue
+            }
+
+            throw
+        }
+    }
+}
+
 function Invoke-InTUIGraphRequest {
     <#
     .SYNOPSIS
-        Wrapper around Invoke-MgGraphRequest with error handling and pagination support.
+        Wrapper around Invoke-MgGraphRequest with error handling, transient retry, and pagination support.
     #>
     [CmdletBinding()]
     param(
@@ -503,7 +685,7 @@ function Invoke-InTUIGraphRequest {
 
     try {
         $script:LastGraphError = $null
-        $response = Invoke-MgGraphRequest @params
+        $response = Invoke-InTUIGraphRequestWithRetry -RequestParams $params
 
         if ($All -and $Method -eq 'GET') {
             $allResults = [System.Collections.Generic.List[object]]::new()
@@ -521,7 +703,7 @@ function Invoke-InTUIGraphRequest {
                 Write-InTUILog -Message "Fetching pagination page $pageCount" -Context @{ NextLink = $response.'@odata.nextLink' }
                 $pageParams = @{ Uri = $response.'@odata.nextLink'; Method = 'GET'; OutputType = 'PSObject' }
                 if ($Headers) { $pageParams['Headers'] = $Headers }
-                $response = Invoke-MgGraphRequest @pageParams
+                $response = Invoke-InTUIGraphRequestWithRetry -RequestParams $pageParams
                 if ($response.value) {
                     $allResults.AddRange(@($response.value))
                 }
@@ -565,7 +747,7 @@ function Invoke-InTUIGraphRequest {
             RawBody    = $graphError.RawBody
         }
         if (-not $SuppressErrorOutput) {
-            Write-InTUIText "[red]Graph API Error: $errorMessage[/]"
+            Write-InTUIText "[red]Graph API Error: $(ConvertTo-InTUISafeMarkup -Text $errorMessage)[/]"
         }
         return $null
     }
@@ -609,37 +791,45 @@ function Get-InTUIPagedResults {
         [switch]$IncludeCount,
 
         [Parameter()]
-        [switch]$NoCache
+        [switch]$NoCache,
+
+        [Parameter()]
+        [string]$NextLink
     )
 
-    $queryParams = @()
+    if (-not [string]::IsNullOrWhiteSpace($NextLink)) {
+        $fullUri = $NextLink
+    }
+    else {
+        $queryParams = @()
 
-    if ($PageSize -gt 0) {
-        $queryParams += "`$top=$PageSize"
-    }
-    if ($Filter) {
-        $queryParams += "`$filter=$Filter"
-    }
-    if ($Search) {
-        $searchValue = if ($Search.StartsWith('"')) { $Search } else { "`"$Search`"" }
-        $queryParams += "`$search=$searchValue"
-    }
-    if ($Select) {
-        $queryParams += "`$select=$Select"
-    }
-    if ($OrderBy) {
-        $queryParams += "`$orderby=$OrderBy"
-    }
-    if ($Expand) {
-        $queryParams += "`$expand=$Expand"
-    }
-    if ($IncludeCount) {
-        $queryParams += "`$count=true"
-    }
+        if ($PageSize -gt 0) {
+            $queryParams += "`$top=$PageSize"
+        }
+        if ($Filter) {
+            $queryParams += "`$filter=$Filter"
+        }
+        if ($Search) {
+            $searchValue = if ($Search.StartsWith('"')) { $Search } else { "`"$Search`"" }
+            $queryParams += "`$search=$searchValue"
+        }
+        if ($Select) {
+            $queryParams += "`$select=$Select"
+        }
+        if ($OrderBy) {
+            $queryParams += "`$orderby=$OrderBy"
+        }
+        if ($Expand) {
+            $queryParams += "`$expand=$Expand"
+        }
+        if ($IncludeCount) {
+            $queryParams += "`$count=true"
+        }
 
-    $fullUri = $Uri
-    if ($queryParams.Count -gt 0) {
-        $fullUri = "$Uri`?$($queryParams -join '&')"
+        $fullUri = $Uri
+        if ($queryParams.Count -gt 0) {
+            $fullUri = "$Uri`?$($queryParams -join '&')"
+        }
     }
 
     $params = @{ Uri = $fullUri }

@@ -295,4 +295,113 @@ Describe 'Browser Auth Helpers' {
         $html | Should -Match 'Authentication Failed'
         $html | Should -Not -Match 'Authentication Successful'
     }
+
+    It 'Should ignore stray /favicon.ico requests and wait for the OAuth callback' {
+        Mock Start-InTUIBrowserAuthRequest {
+            param($Uri)
+            $parsed = [uri]$Uri
+            $query = @{}
+            foreach ($pair in $parsed.Query.TrimStart('?') -split '&') {
+                $parts = $pair -split '=', 2
+                $query[$parts[0]] = [System.Net.WebUtility]::UrlDecode($parts[1])
+            }
+
+            $base = $query['redirect_uri'].TrimEnd('/')
+            $script:BrowserAuthHttpClient = [System.Net.Http.HttpClient]::new()
+            $script:FaviconTask = $script:BrowserAuthHttpClient.GetAsync("$base/favicon.ico")
+            $script:BrowserAuthResponseTask = $script:BrowserAuthHttpClient.GetStringAsync("$base/?code=auth-code&state=$($query['state'])")
+        }
+        Mock Invoke-InTUIBrowserAuthTokenRequest { return @{ access_token = 'token-after-favicon'; refresh_token = 'refresh-1'; expires_in = 3600 } }
+
+        $token = Get-InTUIBrowserAccessToken -Scopes @('User.Read') -EnvironmentConfig $script:CloudEnvironments['Global'] -TenantId 'tenant-id'
+        $faviconResponse = $script:FaviconTask.GetAwaiter().GetResult()
+        $html = $script:BrowserAuthResponseTask.GetAwaiter().GetResult()
+
+        $token | Should -Be 'token-after-favicon'
+        [int]$faviconResponse.StatusCode | Should -Be 404
+        $html | Should -Match 'Authentication Successful'
+    }
+
+    It 'Should request offline_access and store browser refresh session state' {
+        $script:CapturedAuthorizeUri = $null
+        Clear-InTUIBrowserAuthSession
+
+        Mock Start-InTUIBrowserAuthRequest {
+            param($Uri)
+            $script:CapturedAuthorizeUri = $Uri
+            Start-InTUITestBrowserAuthCallback -AuthorizeUri $Uri
+        }
+        Mock Invoke-InTUIBrowserAuthTokenRequest {
+            return @{
+                access_token  = 'initial-token'
+                refresh_token = 'refresh-secret-1'
+                expires_in    = 3600
+            }
+        }
+
+        $token = Get-InTUIBrowserAccessToken -Scopes @('User.Read') -EnvironmentConfig $script:CloudEnvironments['Global'] -TenantId 'tenant-id'
+
+        $token | Should -Be 'initial-token'
+        [uri]::UnescapeDataString($script:CapturedAuthorizeUri) | Should -Match 'offline_access'
+        $script:BrowserAuthSession | Should -Not -BeNullOrEmpty
+        $script:BrowserAuthSession.RefreshToken | Should -BeOfType ([securestring])
+    }
+
+    It 'Should refresh expiring browser access token using stored refresh_token' {
+        $script:GraphAuthMode = 'BrowserAuth'
+        $script:CapturedRefreshBody = $null
+        $script:CapturedRefreshedToken = $null
+
+        Set-InTUIBrowserAuthSession `
+            -TokenResponse ([pscustomobject]@{ refresh_token = 'refresh-old'; expires_in = 60 }) `
+            -Scopes @('https://graph.microsoft.com/User.Read', 'offline_access') `
+            -EnvironmentConfig $script:CloudEnvironments['Global'] `
+            -TenantId 'tenant-id' `
+            -ClientId 'client-id'
+
+        Mock Invoke-InTUIBrowserAuthTokenRequest {
+            param($EnvironmentConfig, $TenantId, $Body)
+            $script:CapturedRefreshBody = $Body
+            return @{
+                access_token  = 'refreshed-access-token'
+                refresh_token = 'refresh-new'
+                expires_in    = 3600
+            }
+        }
+        Mock Connect-MgGraph {
+            param($AccessToken, $NoWelcome, $Environment)
+            $script:CapturedRefreshedToken = $AccessToken
+        }
+
+        $refreshed = Update-InTUIBrowserGraphTokenIfNeeded
+
+        $refreshed | Should -BeTrue
+        $script:CapturedRefreshBody.grant_type | Should -Be 'refresh_token'
+        $script:CapturedRefreshBody.refresh_token | Should -Be 'refresh-old'
+        $script:CapturedRefreshedToken | Should -BeOfType ([securestring])
+        [System.Net.NetworkCredential]::new('', $script:CapturedRefreshedToken).Password | Should -Be 'refreshed-access-token'
+    }
+
+    It 'Should use xdg-open on Linux when launching browser authentication' -Skip:(-not $IsLinux) {
+        $script:StartedFilePath = $null
+        $script:StartedArgs = $null
+
+        Mock Get-Command {
+            param($Name)
+            if ($Name -eq 'xdg-open') {
+                return [pscustomobject]@{ Source = '/usr/bin/xdg-open' }
+            }
+            return $null
+        }
+        Mock Start-Process {
+            param($FilePath, $ArgumentList)
+            $script:StartedFilePath = $FilePath
+            $script:StartedArgs = $ArgumentList
+        }
+
+        Start-InTUIBrowserAuthRequest -Uri 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?test=1'
+
+        $script:StartedFilePath | Should -Be '/usr/bin/xdg-open'
+        $script:StartedArgs | Should -Contain 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?test=1'
+    }
 }
