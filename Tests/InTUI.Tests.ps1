@@ -168,7 +168,52 @@ Describe 'App Install Status Retrieval' {
         $script:Connected = $true
     }
 
-    It 'Should build device install statuses without using unsupported mobileApps deviceStatuses route' {
+    It 'Should retrieve device install statuses through retrieveDeviceAppInstallationStatusReport including unassigned devices and ignoring localized labels' {
+        $script:CapturedDeviceStatusUri = $null
+        $script:CapturedDeviceStatusMethod = $null
+        $script:CapturedDeviceStatusBody = $null
+
+        Mock Invoke-InTUIGraphRequest -MockWith {
+            param([string]$Uri, [string]$Method, [hashtable]$Body)
+            $script:CapturedDeviceStatusUri = $Uri
+            $script:CapturedDeviceStatusMethod = $Method
+            $script:CapturedDeviceStatusBody = $Body
+            return [pscustomobject]@{
+                TotalRowCount = 2
+                Schema        = @(
+                    [pscustomobject]@{ Column = 'DeviceName' }
+                    [pscustomobject]@{ Column = 'UserPrincipalName' }
+                    [pscustomobject]@{ Column = 'Platform' }
+                    [pscustomobject]@{ Column = 'AppVersion' }
+                    [pscustomobject]@{ Column = 'InstallState' }
+                    [pscustomobject]@{ Column = 'AppInstallState' }
+                    [pscustomobject]@{ Column = 'AppInstallState_loc' }
+                    [pscustomobject]@{ Column = 'LastModifiedDateTime' }
+                    [pscustomobject]@{ Column = 'DeviceId' }
+                    [pscustomobject]@{ Column = 'ErrorCode' }
+                    [pscustomobject]@{ Column = 'HexErrorCode' }
+                )
+                Values        = @(
+                    , @('WIN-01', 'user@example.com', 'Windows', '1.0', 1, 'S1', 'Installiert', '2026-05-06T12:00:00Z', 'device-1', 0, '0x00000000')
+                    , @('KIOSK-01', '', 'Windows', '1.0', 2, 'Failed', 'Fehlgeschlagen', '2026-05-06T12:05:00Z', 'device-2', -2147467259, '0x80004005')
+                )
+            }
+        }
+
+        $result = Get-InTUIAppDeviceInstallStatus -AppId 'app-1' -AppName 'Google Chrome'
+
+        $result | Should -HaveCount 2
+        $result[0].deviceName | Should -Be 'WIN-01'
+        $result[0].installState | Should -Be 'installed'
+        $result[1].deviceName | Should -Be 'KIOSK-01'
+        $result[1].installState | Should -Be 'failed'
+        $result[1].errorCode | Should -Be -2147467259
+        $script:CapturedDeviceStatusUri | Should -Be '/deviceManagement/reports/retrieveDeviceAppInstallationStatusReport'
+        $script:CapturedDeviceStatusMethod | Should -Be 'POST'
+        $script:CapturedDeviceStatusBody.filter | Should -Be "(ApplicationId eq 'app-1')"
+    }
+
+    It 'Should fall back to mobileAppIntentAndStates when the device report endpoint is unavailable' {
         Mock Get-InTUIPagedResults -MockWith {
             return @{
                 Results = @(
@@ -188,6 +233,9 @@ Describe 'App Install Status Retrieval' {
         Mock Invoke-InTUIGraphRequest -MockWith {
             param([string]$Uri)
             $script:CapturedAppStatusUris += $Uri
+            if ($Uri -eq '/deviceManagement/reports/retrieveDeviceAppInstallationStatusReport') {
+                return $null
+            }
             return [pscustomobject]@{
                 mobileAppList = @(
                     [pscustomobject]@{
@@ -207,7 +255,41 @@ Describe 'App Install Status Retrieval' {
         $result[0].deviceName | Should -Be 'WIN-01'
         $result[0].installState | Should -Be 'installed'
         $script:CapturedAppStatusUris | Should -Not -Contain '/deviceAppManagement/mobileApps/app-1/deviceStatuses'
-        $script:CapturedAppStatusUris[0] | Should -Be "/users('user-1')/mobileAppIntentAndStates('device-1')"
+        $script:CapturedAppStatusUris | Should -Contain "/users('user-1')/mobileAppIntentAndStates('device-1')"
+    }
+
+    It 'Should not return partial report rows when a later report page fails' {
+        Mock Get-InTUIPagedResults -MockWith { return @{ Results = @(); TotalCount = 0 } }
+        Mock Invoke-InTUIGraphRequest -MockWith {
+            param([string]$Uri, [hashtable]$Body)
+            if ($Uri -eq '/deviceManagement/reports/retrieveDeviceAppInstallationStatusReport') {
+                if ($Body.skip -eq 0) {
+                    $rows = @(1..50 | ForEach-Object { , @("WIN-$_", 'user@example.com', 'Windows', '1.0', 1, 'Installed', '2026-05-06T12:00:00Z', "d-$_", 0, '0x00000000') })
+                    return [pscustomobject]@{
+                        TotalRowCount = 100
+                        Schema        = @(
+                            [pscustomobject]@{ Column = 'DeviceName' }
+                            [pscustomobject]@{ Column = 'UserPrincipalName' }
+                            [pscustomobject]@{ Column = 'Platform' }
+                            [pscustomobject]@{ Column = 'AppVersion' }
+                            [pscustomobject]@{ Column = 'InstallState' }
+                            [pscustomobject]@{ Column = 'AppInstallState' }
+                            [pscustomobject]@{ Column = 'LastModifiedDateTime' }
+                            [pscustomobject]@{ Column = 'DeviceId' }
+                            [pscustomobject]@{ Column = 'ErrorCode' }
+                            [pscustomobject]@{ Column = 'HexErrorCode' }
+                        )
+                        Values        = $rows
+                    }
+                }
+                return $null
+            }
+        }
+
+        $result = Get-InTUIAppDeviceInstallStatus -AppId 'app-1' -AppName 'Google Chrome'
+
+        $result | Should -HaveCount 0
+        Should -Invoke Get-InTUIPagedResults -Times 1 -Exactly
     }
 
     It 'Should retrieve user install statuses through the Intune report action' {

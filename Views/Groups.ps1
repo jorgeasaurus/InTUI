@@ -1,4 +1,4 @@
-﻿function Get-InTUIGroupType {
+function Get-InTUIGroupType {
     <#
     .SYNOPSIS
         Determines the friendly group type name with icon.
@@ -154,6 +154,7 @@ function Show-InTUIGroupList {
     )
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -166,15 +167,18 @@ function Show-InTUIGroupList {
         Show-InTUIBreadcrumb -Path $breadcrumb
 
         $params = New-InTUIGroupListQueryParams -TypeFilter $TypeFilter -SearchTerm $SearchTerm
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $groups = Show-InTUILoading -Title "[cyan]Loading groups...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
         }
 
         if ($null -eq $groups -or $groups.Results.Count -eq 0) {
-            Show-InTUIWarning "No groups found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No groups found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -183,7 +187,7 @@ function Show-InTUIGroupList {
             $desc = if ($group.description) {
                 $truncated = $group.description
                 if ((Measure-InTUIDisplayWidth -Text $truncated) -gt 40) { $truncated = $truncated.Substring(0, 40) + '...' }
-                $truncated
+                ConvertTo-InTUISafeMarkup -Text $truncated
             }
             else { 'No description' }
 
@@ -192,14 +196,17 @@ function Show-InTUIGroupList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $groupChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$groups.NextLink)
 
-        Show-InTUIStatusBar -Total $groups.TotalCount -Showing $groups.Results.Count -FilterText ($TypeFilter ? $TypeFilter : $SearchTerm) -HasMore:([bool]$groups.NextLink)
+        Show-InTUIStatusBar -Total $groups.TotalCount -Showing $groups.Results.Count -FilterText ($TypeFilter ? $TypeFilter : $SearchTerm) -HasMore:([bool]$groups.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[cyan]Select a group[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $groups.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]

@@ -1,4 +1,4 @@
-﻿function Show-InTUIEnrollmentView {
+function Show-InTUIEnrollmentView {
     <#
     .SYNOPSIS
         Displays the Enrollment management view mimicking the Intune Enrollment blade.
@@ -66,6 +66,7 @@ function Show-InTUIAutopilotDeviceList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -73,12 +74,21 @@ function Show-InTUIAutopilotDeviceList {
         Show-InTUIBreadcrumb -Path @('Home', 'Enrollment', 'Autopilot Devices')
 
         $params = New-InTUIAutopilotDeviceListQueryParams
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $devices = Show-InTUILoading -Title "[steelblue1_1]Loading Autopilot devices...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
         }
 
         if ((Test-InTUIAutopilotDeviceListError -ErrorInfo $script:LastGraphError)) {
+            if ($pageState.PageIndex -gt 0) {
+                Show-InTUIWarning "Failed to load Autopilot devices page $($pageState.PageIndex + 1). Graph returned: $($script:LastGraphError.Message)"
+                Read-InTUIKey
+                $pageState.PageIndex--
+                continue
+            }
             Show-InTUIWarning "Failed to load Autopilot devices. Graph returned: $($script:LastGraphError.Message)"
             Read-InTUIKey
             $exitList = $true
@@ -86,9 +96,9 @@ function Show-InTUIAutopilotDeviceList {
         }
 
         if ($null -eq $devices -or $devices.Results.Count -eq 0) {
-            Show-InTUIWarning "No Autopilot devices found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No Autopilot devices found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -103,14 +113,17 @@ function Show-InTUIAutopilotDeviceList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $deviceChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$devices.NextLink)
 
-        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -HasMore:([bool]$devices.NextLink)
+        Show-InTUIStatusBar -Total $devices.TotalCount -Showing $devices.Results.Count -HasMore:([bool]$devices.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[steelblue1_1]Select an Autopilot device[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $devices.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -225,6 +238,7 @@ function Show-InTUIAutopilotProfileList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -237,15 +251,18 @@ function Show-InTUIAutopilotProfileList {
             PageSize = 25
             Select   = 'id,displayName,description,lastModifiedDateTime,createdDateTime'
         }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $profiles = Show-InTUILoading -Title "[steelblue1_1]Loading Autopilot profiles...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
         }
 
         if ($null -eq $profiles -or $profiles.Results.Count -eq 0) {
-            Show-InTUIWarning "No Autopilot deployment profiles found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No Autopilot deployment profiles found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -258,14 +275,17 @@ function Show-InTUIAutopilotProfileList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $profileChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$profiles.NextLink)
 
-        Show-InTUIStatusBar -Total $profiles.TotalCount -Showing $profiles.Results.Count -HasMore:([bool]$profiles.NextLink)
+        Show-InTUIStatusBar -Total $profiles.TotalCount -Showing $profiles.Results.Count -HasMore:([bool]$profiles.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[steelblue1_1]Select a profile[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $profiles.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -408,6 +428,7 @@ function Show-InTUIEnrollmentConfigList {
     param()
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -420,15 +441,18 @@ function Show-InTUIEnrollmentConfigList {
             PageSize = 25
             Select   = 'id,displayName,description,lastModifiedDateTime,createdDateTime,priority'
         }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $configs = Show-InTUILoading -Title "[steelblue1_1]Loading enrollment configurations...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
         }
 
         if ($null -eq $configs -or $configs.Results.Count -eq 0) {
-            Show-InTUIWarning "No enrollment configurations found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No enrollment configurations found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -442,14 +466,17 @@ function Show-InTUIEnrollmentConfigList {
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $configChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$configs.NextLink)
 
-        Show-InTUIStatusBar -Total $configs.TotalCount -Showing $configs.Results.Count -HasMore:([bool]$configs.NextLink)
+        Show-InTUIStatusBar -Total $configs.TotalCount -Showing $configs.Results.Count -HasMore:([bool]$configs.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[steelblue1_1]Select a configuration[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $configs.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]

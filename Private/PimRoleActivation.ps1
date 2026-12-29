@@ -224,6 +224,7 @@ function Get-InTUIPimObjectValue {
         }
         catch {
             # Some Graph SDK objects do not expose an indexer.
+            $null = $_
         }
     }
 
@@ -614,7 +615,7 @@ function Get-InTUIPimRoleActiveDuration {
         [object]$Role,
 
         [Parameter()]
-        [datetime]$Now = (Get-Date).ToUniversalTime()
+        [datetime]$Now = [DateTime]::UtcNow
     )
 
     if ([string]::IsNullOrWhiteSpace([string]$Role.StartDateTime)) {
@@ -622,17 +623,18 @@ function Get-InTUIPimRoleActiveDuration {
     }
 
     try {
-        $startDateTime = ([datetime]$Role.StartDateTime).ToUniversalTime()
+        $startDateTime = ConvertTo-InTUIUtcDateTime -Value $Role.StartDateTime
+        $nowUtc = ConvertTo-InTUIUtcDateTime -Value $Now
     }
     catch {
         return $null
     }
 
-    if ($startDateTime -gt $Now.ToUniversalTime()) {
+    if ($startDateTime -gt $nowUtc) {
         return [timespan]::Zero
     }
 
-    return ($Now.ToUniversalTime() - $startDateTime)
+    return ($nowUtc - $startDateTime)
 }
 
 function Test-InTUIPimRoleCanDeactivate {

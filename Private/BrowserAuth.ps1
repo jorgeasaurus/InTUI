@@ -126,7 +126,148 @@ function Start-InTUIBrowserAuthRequest {
         [string]$Uri
     )
 
-    Start-Process $Uri | Out-Null
+    if ($IsLinux) {
+        $xdgOpen = Get-Command -Name 'xdg-open' -ErrorAction SilentlyContinue
+        if ($xdgOpen) {
+            Start-Process -FilePath $xdgOpen.Source -ArgumentList @($Uri) | Out-Null
+            return
+        }
+
+        $gio = Get-Command -Name 'gio' -ErrorAction SilentlyContinue
+        if ($gio) {
+            Start-Process -FilePath $gio.Source -ArgumentList @('open', $Uri) | Out-Null
+            return
+        }
+
+        $sensibleBrowser = Get-Command -Name 'sensible-browser' -ErrorAction SilentlyContinue
+        if ($sensibleBrowser) {
+            Start-Process -FilePath $sensibleBrowser.Source -ArgumentList @($Uri) | Out-Null
+            return
+        }
+
+        throw "Unable to launch browser on Linux (xdg-open not found). Use -UseDeviceCode or open manually: $Uri"
+    }
+
+    if ($IsMacOS) {
+        Start-Process -FilePath 'open' -ArgumentList @($Uri) | Out-Null
+        return
+    }
+
+    Start-Process -FilePath $Uri | Out-Null
+}
+
+function Set-InTUIBrowserAuthSession {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'OAuth refresh tokens are returned as plain JSON strings and immediately converted to SecureString in memory.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [object]$TokenResponse,
+
+        [Parameter(Mandatory)]
+        [string[]]$Scopes,
+
+        [Parameter(Mandatory)]
+        [hashtable]$EnvironmentConfig,
+
+        [Parameter()]
+        [string]$TenantId,
+
+        [Parameter(Mandatory)]
+        [string]$ClientId,
+
+        [Parameter()]
+        [securestring]$ExistingRefreshToken
+    )
+
+    $refreshToken = $ExistingRefreshToken
+    if (-not [string]::IsNullOrWhiteSpace([string]$TokenResponse.refresh_token)) {
+        $refreshToken = ConvertTo-SecureString -String ([string]$TokenResponse.refresh_token) -AsPlainText -Force
+    }
+
+    $expiresInSeconds = 3300
+    $parsedExpiresIn = 0
+    if ($null -ne $TokenResponse.expires_in -and [int]::TryParse([string]$TokenResponse.expires_in, [ref]$parsedExpiresIn) -and $parsedExpiresIn -gt 0) {
+        $expiresInSeconds = $parsedExpiresIn
+    }
+
+    $script:BrowserAuthSession = [pscustomobject]@{
+        RefreshToken      = $refreshToken
+        ExpiresAtUtc      = [DateTime]::UtcNow.AddSeconds($expiresInSeconds)
+        Scopes            = @($Scopes)
+        EnvironmentConfig = $EnvironmentConfig
+        TenantId          = $TenantId
+        ClientId          = $ClientId
+    }
+}
+
+function Clear-InTUIBrowserAuthSession {
+    [CmdletBinding()]
+    param()
+
+    $script:BrowserAuthSession = $null
+}
+
+function Update-InTUIBrowserGraphTokenIfNeeded {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'Microsoft.Graph.Authentication requires a SecureString access token for Connect-MgGraph -AccessToken.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()]
+        [switch]$Force,
+
+        [Parameter()]
+        [int]$RefreshBufferSeconds = 300
+    )
+
+    if ($script:GraphAuthMode -ne 'BrowserAuth' -or $null -eq $script:BrowserAuthSession) {
+        return $false
+    }
+
+    $session = $script:BrowserAuthSession
+    if ($null -eq $session.RefreshToken) {
+        return $false
+    }
+
+    if (-not $Force -and [DateTime]::UtcNow.AddSeconds($RefreshBufferSeconds) -lt $session.ExpiresAtUtc) {
+        return $false
+    }
+
+    try {
+        $plainRefreshToken = [System.Net.NetworkCredential]::new('', $session.RefreshToken).Password
+        if ([string]::IsNullOrWhiteSpace($plainRefreshToken)) {
+            return $false
+        }
+
+        $body = @{
+            client_id     = $session.ClientId
+            grant_type    = 'refresh_token'
+            refresh_token = $plainRefreshToken
+            scope         = ($session.Scopes -join ' ')
+        }
+
+        $tokens = Invoke-InTUIBrowserAuthTokenRequest -EnvironmentConfig $session.EnvironmentConfig -TenantId $session.TenantId -Body $body
+        if ([string]::IsNullOrWhiteSpace([string]$tokens.access_token)) {
+            return $false
+        }
+
+        Set-InTUIBrowserAuthSession `
+            -TokenResponse $tokens `
+            -Scopes $session.Scopes `
+            -EnvironmentConfig $session.EnvironmentConfig `
+            -TenantId $session.TenantId `
+            -ClientId $session.ClientId `
+            -ExistingRefreshToken $session.RefreshToken
+
+        $secureToken = ConvertTo-SecureString -String ([string]$tokens.access_token) -AsPlainText -Force
+        Connect-MgGraph -AccessToken $secureToken -NoWelcome:$true -Environment $session.EnvironmentConfig.MgEnvironment
+
+        Write-InTUILog -Message 'Refreshed browser Graph access token'
+        return $true
+    }
+    catch {
+        Write-InTUILog -Level 'WARN' -Message "Failed to refresh browser Graph access token: $($_.Exception.Message)"
+        return $false
+    }
 }
 
 function New-InTUIBrowserAuthAuthorizeUri {
@@ -210,7 +351,11 @@ function Get-InTUIBrowserAccessToken {
         '14d82eec-204b-4c2f-b7e8-296a70dab67e'
     }
 
-    $resolvedScopes = ConvertTo-InTUIBrowserAuthScope -Scopes $Scopes -EnvironmentConfig $EnvironmentConfig
+    $requestedScopes = @($Scopes)
+    if ($requestedScopes -notcontains 'offline_access') {
+        $requestedScopes += 'offline_access'
+    }
+    $resolvedScopes = ConvertTo-InTUIBrowserAuthScope -Scopes $requestedScopes -EnvironmentConfig $EnvironmentConfig
     $successHtml = Resolve-InTUIBrowserAuthHtml -Type Success -SuccessContent $SuccessContent -ErrorContent $ErrorContent
     $errorHtml = Resolve-InTUIBrowserAuthHtml -Type Error -SuccessContent $SuccessContent -ErrorContent $ErrorContent
     $authorityHost = if ([string]::IsNullOrWhiteSpace([string]$EnvironmentConfig.AuthorityHost)) {
@@ -243,12 +388,32 @@ function Get-InTUIBrowserAccessToken {
     try {
         Start-InTUIBrowserAuthRequest -Uri $authUri
 
-        $contextTask = $listener.GetContextAsync()
-        if (-not $contextTask.Wait([timespan]::FromMinutes(5))) {
-            throw 'Authentication timed out after 5 minutes.'
+        $deadline = [DateTime]::UtcNow.AddMinutes(5)
+        $context = $null
+        while ($null -eq $context) {
+            $remaining = $deadline - [DateTime]::UtcNow
+            if ($remaining -le [timespan]::Zero) {
+                throw 'Authentication timed out after 5 minutes.'
+            }
+
+            $contextTask = $listener.GetContextAsync()
+            if (-not $contextTask.Wait($remaining)) {
+                throw 'Authentication timed out after 5 minutes.'
+            }
+
+            $candidate = $contextTask.Result
+            $requestPath = $candidate.Request.Url.AbsolutePath
+            if ($requestPath -ne '/') {
+                # Ignore stray browser requests such as /favicon.ico while waiting for the OAuth callback
+                $candidate.Response.StatusCode = 404
+                $candidate.Response.ContentLength64 = 0
+                $candidate.Response.Close()
+                continue
+            }
+
+            $context = $candidate
         }
 
-        $context = $contextTask.Result
         $responseSent = $false
         try {
             $code = $context.Request.QueryString['code']
@@ -275,6 +440,13 @@ function Get-InTUIBrowserAccessToken {
             if ([string]::IsNullOrWhiteSpace([string]$tokens.access_token)) {
                 throw 'Browser authentication did not return an access token.'
             }
+
+            Set-InTUIBrowserAuthSession `
+                -TokenResponse $tokens `
+                -Scopes $resolvedScopes `
+                -EnvironmentConfig $EnvironmentConfig `
+                -TenantId $TenantId `
+                -ClientId $resolvedClientId
 
             Send-InTUIBrowserAuthResponse -Context $context -Html $successHtml
             $responseSent = $true

@@ -87,13 +87,9 @@ function Invoke-Analyze {
             'PSUseShouldProcessForStateChangingFunctions',
             'PSAvoidUsingWriteHost',
             'PSUseSingularNouns',
+            # Parameters captured only inside Show-InTUILoading -ScriptBlock trigger false positives
             'PSReviewUnusedParameter',
             'PSUseApprovedVerbs',
-            'PSAvoidUsingEmptyCatchBlock',
-            'PSAvoidAssignmentToAutomaticVariable',
-            'PSUseDeclaredVarsMoreThanAssignments',
-            'PSAvoidUsingConvertToSecureStringWithPlainText',
-            'PSPossibleIncorrectComparisonWithNull',
             'PSUseBOMForUnicodeEncodedFile'
         )
         Severity    = @('Error', 'Warning')

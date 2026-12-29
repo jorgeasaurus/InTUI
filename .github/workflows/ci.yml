@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
   actions: read
   checks: read
 
@@ -88,6 +88,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Repository
@@ -125,10 +127,12 @@ jobs:
 
       - name: Validate Tag Matches Module Version
         shell: pwsh
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           $manifest = Import-PowerShellDataFile -Path ./InTUI.psd1
           $moduleVersion = $manifest.ModuleVersion
-          $tagVersion = '${{ github.ref_name }}' -replace '^v', ''
+          $tagVersion = $env:GITHUB_REF_NAME -replace '^v', ''
           if ($moduleVersion -ne $tagVersion) {
             throw "Tag version ($tagVersion) does not match module version ($moduleVersion). Update the manifest first."
           }
@@ -146,8 +150,10 @@ jobs:
 
       - name: Create Release Archive
         shell: pwsh
+        env:
+          MODULE_VERSION: ${{ steps.module_info.outputs.version }}
         run: |
-          $version = '${{ steps.module_info.outputs.version }}'
+          $version = $env:MODULE_VERSION
           Compress-Archive -Path ./build/InTUI/* -DestinationPath "./build/InTUI-v$version.zip" -Force
 
       - name: Create GitHub Release

@@ -1,4 +1,4 @@
-﻿function Ensure-InTUIBufferSpace {
+function Ensure-InTUIBufferSpace {
     <#
     .SYNOPSIS
         Scrolls the terminal buffer to ensure enough rows below the anchor for rendering.
@@ -187,15 +187,132 @@ function Show-InTUIStatusBar {
         [string]$FilterText,
 
         [Parameter()]
-        [switch]$HasMore
+        [switch]$HasMore,
+
+        [Parameter()]
+        [int]$Page = 0
     )
 
     $more = if ($HasMore) { ' (more available)' } else { '' }
-    $status = "[grey]Showing [white]$Showing[/] of [white]$Total[/] items$more[/]"
+    $pagePrefix = if ($Page -gt 1) { "Page $Page | " } else { '' }
+    $status = "[grey]${pagePrefix}Showing [white]$Showing[/] of [white]$Total[/] items$more[/]"
     if ($FilterText) {
-        $status += " [grey]| Filter: [yellow]$FilterText[/][/]"
+        $status += " [grey]| Filter: [yellow]$(ConvertTo-InTUISafeMarkup -Text $FilterText)[/][/]"
     }
     Write-InTUIText $status
+}
+
+function New-InTUIPaginationState {
+    <#
+    .SYNOPSIS
+        Creates a cursor-stack pagination state object for interactive Graph list views.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $pageUris = [System.Collections.Generic.List[object]]::new()
+    $pageUris.Add($null)
+
+    return [pscustomobject]@{
+        PageUris  = $pageUris
+        PageIndex = 0
+    }
+}
+
+function Get-InTUIPagedMenuChoices {
+    <#
+    .SYNOPSIS
+        Appends Previous Page / Next Page navigation entries and Back label to list menu choices.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [AllowEmptyCollection()]
+        [string[]]$Choices,
+
+        [Parameter()]
+        [bool]$HasPrevious = $false,
+
+        [Parameter()]
+        [bool]$HasNext = $false,
+
+        [Parameter()]
+        [string]$BackLabel = 'Back'
+    )
+
+    $navChoices = @()
+    if ($HasPrevious) { $navChoices += 'Previous Page' }
+    if ($HasNext) { $navChoices += 'Next Page' }
+    $navChoices += $BackLabel
+
+    return @($Choices + '─────────────' + $navChoices)
+}
+
+function Update-InTUIPaginationState {
+    <#
+    .SYNOPSIS
+        Advances or rewinds pagination state when Next Page or Previous Page is chosen.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [pscustomobject]$State,
+
+        [Parameter()]
+        [string]$Selection,
+
+        [Parameter()]
+        [string]$NextLink
+    )
+
+    if ($Selection -eq 'Next Page' -and -not [string]::IsNullOrWhiteSpace($NextLink)) {
+        $nextIndex = $State.PageIndex + 1
+        if ($nextIndex -lt $State.PageUris.Count) {
+            $State.PageUris[$nextIndex] = $NextLink
+        }
+        else {
+            $State.PageUris.Add($NextLink)
+        }
+        $State.PageIndex = $nextIndex
+        return $true
+    }
+
+    if ($Selection -eq 'Previous Page' -and $State.PageIndex -gt 0) {
+        $State.PageIndex--
+        return $true
+    }
+
+    return $false
+}
+
+function Resolve-InTUIEmptyPageResult {
+    <#
+    .SYNOPSIS
+        Handles empty or failed paged query results without exiting the view when on page 2+.
+        Returns $true when the caller should rewind and stay in the loop; $false when on page 1 and should exit.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [pscustomobject]$State,
+
+        [Parameter(Mandatory)]
+        [string]$EmptyMessage
+    )
+
+    if ($State.PageIndex -gt 0) {
+        $failedPage = $State.PageIndex + 1
+        Show-InTUIWarning "Could not load page $failedPage (no more items or request failed). Returning to page $($State.PageIndex)."
+        Read-InTUIKey
+        $State.PageIndex--
+        return $true
+    }
+
+    Show-InTUIWarning $EmptyMessage
+    Read-InTUIKey
+    return $false
 }
 
 function Read-InTUIKey {

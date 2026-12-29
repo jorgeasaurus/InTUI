@@ -91,6 +91,9 @@ function Set-InTUIGraphAuthModeState {
     $script:GraphAuthMode = $AuthMode
     $script:UseDeviceCode = ($AuthMode -eq 'DeviceCode')
     $script:UseBrowserAuth = ($AuthMode -eq 'BrowserAuth')
+    if ($AuthMode -ne 'BrowserAuth') {
+        $script:BrowserAuthSession = $null
+    }
 }
 
 function Get-InTUIGraphAuthModeLabel {

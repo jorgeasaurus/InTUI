@@ -1,4 +1,4 @@
-﻿function Show-InTUIAppsView {
+function Show-InTUIAppsView {
     <#
     .SYNOPSIS
         Displays the Apps management view mimicking the Intune Apps blade.
@@ -21,6 +21,7 @@
             'Android Apps',
             'Web Apps',
             'Microsoft 365 Apps',
+            'App Protection & VPP',
             'App Install Status Monitor',
             'Bulk Assign Apps',
             'Search Apps',
@@ -53,6 +54,9 @@
             }
             'Microsoft 365 Apps' {
                 Show-InTUIAppList -TypeFilter 'officeSuite'
+            }
+            'App Protection & VPP' {
+                Show-InTUIAppProtectionView
             }
             'App Install Status Monitor' {
                 Show-InTUIAppInstallStatusMonitor
@@ -95,6 +99,7 @@ function Show-InTUIAppList {
     )
 
     $exitList = $false
+    $pageState = New-InTUIPaginationState
 
     while (-not $exitList) {
         Clear-Host
@@ -115,13 +120,13 @@ function Show-InTUIAppList {
         elseif ($PlatformFilter) {
             switch ($PlatformFilter) {
                 'windows' {
-                    $filter += "(isof('microsoft.graph.win32LobApp') or isof('microsoft.graph.windowsMobileMSI') or isof('microsoft.graph.windowsUniversalAppX') or isof('microsoft.graph.windowsMicrosoftEdgeApp') or isof('microsoft.graph.windowsStoreApp'))"
+                    $filter += "(isof('microsoft.graph.win32LobApp') or isof('microsoft.graph.winGetApp') or isof('microsoft.graph.windowsMobileMSI') or isof('microsoft.graph.windowsUniversalAppX') or isof('microsoft.graph.windowsMicrosoftEdgeApp') or isof('microsoft.graph.windowsStoreApp'))"
                 }
                 'ios' {
                     $filter += "(isof('microsoft.graph.iosVppApp') or isof('microsoft.graph.iosStoreApp') or isof('microsoft.graph.iosLobApp') or isof('microsoft.graph.managedIOSStoreApp'))"
                 }
                 'macos' {
-                    $filter += "(isof('microsoft.graph.macOSLobApp') or isof('microsoft.graph.macOSDmgApp') or isof('microsoft.graph.macOSMicrosoftEdgeApp'))"
+                    $filter += "(isof('microsoft.graph.macOSLobApp') or isof('microsoft.graph.macOSDmgApp') or isof('microsoft.graph.macOSPkgApp') or isof('microsoft.graph.macOSMicrosoftEdgeApp'))"
                 }
                 'android' {
                     $filter += "(isof('microsoft.graph.androidStoreApp') or isof('microsoft.graph.androidLobApp') or isof('microsoft.graph.managedAndroidStoreApp') or isof('microsoft.graph.androidManagedStoreApp'))"
@@ -145,15 +150,18 @@ function Show-InTUIAppList {
         if ($filter.Count -gt 0) {
             $params['Filter'] = $filter -join ' and '
         }
+        if ($pageState.PageIndex -gt 0) {
+            $params['NextLink'] = $pageState.PageUris[$pageState.PageIndex]
+        }
 
         $apps = Show-InTUILoading -Title "[green]Loading apps...[/]" -ScriptBlock {
             Get-InTUIPagedResults @params
         }
 
         if ($null -eq $apps -or $apps.Results.Count -eq 0) {
-            Show-InTUIWarning "No apps found."
-            Read-InTUIKey
-            $exitList = $true
+            if (-not (Resolve-InTUIEmptyPageResult -State $pageState -EmptyMessage 'No apps found.')) {
+                $exitList = $true
+            }
             continue
         }
 
@@ -161,21 +169,24 @@ function Show-InTUIAppList {
         foreach ($app in $apps.Results) {
             $appType = Get-InTUIAppTypeFriendlyName -ODataType $app.'@odata.type'
             $modified = Format-InTUIDate -DateString $app.lastModifiedDateTime
-            $publisher = if ($app.publisher) { $app.publisher } else { 'Unknown' }
+            $publisher = if ($app.publisher) { ConvertTo-InTUISafeMarkup -Text $app.publisher } else { 'Unknown' }
 
             $displayName = "[white]$(ConvertTo-InTUISafeMarkup -Text $app.displayName)[/] [grey]| $appType | $publisher | $modified[/]"
             $appChoices += $displayName
         }
 
         $choiceMap = Get-InTUIChoiceMap -Choices $appChoices
-        $menuChoices = @($choiceMap.Choices + '─────────────' + 'Back')
+        $menuChoices = Get-InTUIPagedMenuChoices -Choices $choiceMap.Choices -HasPrevious:($pageState.PageIndex -gt 0) -HasNext:([bool]$apps.NextLink)
 
-        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count -HasMore:([bool]$apps.NextLink)
+        Show-InTUIStatusBar -Total $apps.TotalCount -Showing $apps.Results.Count -HasMore:([bool]$apps.NextLink) -Page ($pageState.PageIndex + 1)
 
         $selection = Show-InTUIMenu -Title "[green]Select an app[/]" -Choices $menuChoices
 
         if ($selection -eq 'Back') {
             $exitList = $true
+        }
+        elseif (Update-InTUIPaginationState -State $pageState -Selection $selection -NextLink $apps.NextLink) {
+            continue
         }
         elseif ($selection -ne '─────────────') {
             $idx = $choiceMap.IndexMap[$selection]
@@ -195,6 +206,7 @@ function Get-InTUIAppTypeFriendlyName {
 
     switch -Wildcard ($ODataType) {
         '*win32LobApp'            { return 'Win32' }
+        '*winGetApp'              { return 'WinGet' }
         '*windowsMobileMSI'       { return 'MSI' }
         '*windowsUniversalAppX'   { return 'APPX/MSIX' }
         '*windowsMicrosoftEdgeApp' { return 'Edge' }
@@ -206,6 +218,7 @@ function Get-InTUIAppTypeFriendlyName {
         '*iosLobApp'              { return 'iOS LOB' }
         '*macOSLobApp'            { return 'macOS LOB' }
         '*macOSDmgApp'            { return 'macOS DMG' }
+        '*macOSPkgApp'            { return 'macOS PKG' }
         '*macOSMicrosoftEdgeApp'  { return 'macOS Edge' }
         '*managedAndroidStoreApp' { return 'Android Managed' }
         '*androidManagedStoreApp' { return 'Managed Google Play' }
@@ -217,10 +230,86 @@ function Get-InTUIAppTypeFriendlyName {
     }
 }
 
+function ConvertTo-InTUIAppInstallState {
+    <#
+    .SYNOPSIS
+        Normalizes Intune report install state strings/codes to camelCase values expected by InTUI views.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [object]$State
+    )
+
+    if ($null -eq $State) { return 'unknown' }
+    $text = ([string]$State).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return 'unknown' }
+
+    switch -Regex ($text) {
+        '^(installed|1|s1)$'                  { return 'installed' }
+        '^(failed|2|installfailed|s2)$'       { return 'failed' }
+        '^(notinstalled|3|s3)$'               { return 'notInstalled' }
+        '^(uninstallfailed|4|s4)$'            { return 'uninstallFailed' }
+        '^(pendinginstall|installpending|pending|5|s5)$' { return 'pending' }
+        '^(notapplicable|6|s6)$'              { return 'notApplicable' }
+        '^(available|7|s7)$'                  { return 'available' }
+        default {
+            if ($text.Length -eq 1) { return $text.ToLowerInvariant() }
+            return ($text.Substring(0, 1).ToLowerInvariant() + $text.Substring(1))
+        }
+    }
+}
+
+function Format-InTUIMinimumOperatingSystem {
+    <#
+    .SYNOPSIS
+        Formats a Graph minimumSupportedOperatingSystem object or string for display.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()]
+        [AllowNull()]
+        [object]$MinimumOS
+    )
+
+    if ($null -eq $MinimumOS) {
+        return 'N/A'
+    }
+
+    if ($MinimumOS -is [string]) {
+        if ([string]::IsNullOrWhiteSpace($MinimumOS)) { return 'N/A' }
+        return $MinimumOS
+    }
+
+    $enabledVersions = [System.Collections.Generic.List[string]]::new()
+    $entries = if ($MinimumOS -is [System.Collections.IDictionary]) {
+        $MinimumOS.GetEnumerator()
+    }
+    else {
+        $MinimumOS.PSObject.Properties
+    }
+
+    foreach ($entry in $entries) {
+        $propName = if ($MinimumOS -is [System.Collections.IDictionary]) { [string]$entry.Key } else { [string]$entry.Name }
+        if ($propName -eq '@odata.type') { continue }
+        if ($entry.Value -eq $true) {
+            $label = $propName -replace '^v', '' -replace '_', ' '
+            $enabledVersions.Add($label)
+        }
+    }
+
+    if ($enabledVersions.Count -gt 0) {
+        return ($enabledVersions -join ', ')
+    }
+
+    return 'N/A'
+}
+
 function Get-InTUIAppDeviceInstallStatus {
     <#
     .SYNOPSIS
-        Gets device-level app install status using managed device app intent state data.
+        Gets device-level app install status via Intune report action, falling back to per-device intent state if unavailable.
     #>
     [CmdletBinding()]
     param(
@@ -231,6 +320,89 @@ function Get-InTUIAppDeviceInstallStatus {
         [string]$AppName
     )
 
+    $reportSelect = @(
+        'DeviceName'
+        'UserPrincipalName'
+        'Platform'
+        'AppVersion'
+        'InstallState'
+        'AppInstallState'
+        'LastModifiedDateTime'
+        'DeviceId'
+        'ErrorCode'
+        'HexErrorCode'
+    )
+
+    $safeAppId = ConvertTo-InTUISafeFilterValue -Value $AppId
+    $reportRows = [System.Collections.Generic.List[object]]::new()
+    $reportComplete = $false
+    $skip = 0
+    $pageSize = 50
+    $maxPages = 20
+
+    for ($page = 0; $page -lt $maxPages; $page++) {
+        $reportBody = @{
+            filter  = "(ApplicationId eq '$safeAppId')"
+            select  = $reportSelect
+            skip    = $skip
+            top     = $pageSize
+            orderBy = @()
+        }
+
+        $response = Invoke-InTUIGraphRequest -Uri '/deviceManagement/reports/retrieveDeviceAppInstallationStatusReport' -Method POST -Body $reportBody -Beta -SuppressErrorOutput
+        if ($null -eq $response -or $response -is [bool]) {
+            $reportComplete = $false
+            break
+        }
+
+        $converted = @(ConvertFrom-InTUIReportResponse -Response $response -DefaultFields $reportSelect)
+        foreach ($row in $converted) {
+            # Prefer non-localized canonical fields (AppInstallState / InstallState) over localized display strings
+            $rawState = if (-not [string]::IsNullOrWhiteSpace([string]$row.AppInstallState)) {
+                $row.AppInstallState
+            }
+            elseif ($null -ne $row.InstallState -and -not [string]::IsNullOrWhiteSpace([string]$row.InstallState)) {
+                $row.InstallState
+            }
+            else {
+                $row.PSObject.Properties['AppInstallState_loc']?.Value
+            }
+
+            $errorVal = if ($null -ne $row.ErrorCode -and [string]$row.ErrorCode -ne '0' -and -not [string]::IsNullOrWhiteSpace([string]$row.ErrorCode)) {
+                $row.ErrorCode
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace([string]$row.HexErrorCode) -and [string]$row.HexErrorCode -ne '0x00000000') {
+                $row.HexErrorCode
+            }
+            else {
+                $null
+            }
+
+            $reportRows.Add([pscustomobject]@{
+                deviceName        = $row.DeviceName
+                installState      = ConvertTo-InTUIAppInstallState -State $rawState
+                userPrincipalName = $row.UserPrincipalName
+                osVersion         = $row.Platform
+                lastSyncDateTime  = $row.LastModifiedDateTime
+                displayVersion    = $row.AppVersion
+                mobileAppIntent   = $null
+                errorCode         = $errorVal
+            })
+        }
+
+        $totalRows = $response.PSObject.Properties['TotalRowCount']?.Value
+        if ($converted.Count -lt $pageSize -or ($null -ne $totalRows -and $reportRows.Count -ge [int]$totalRows) -or ($page -eq ($maxPages - 1))) {
+            $reportComplete = $true
+            break
+        }
+        $skip += $pageSize
+    }
+
+    if ($reportComplete) {
+        return @($reportRows)
+    }
+
+    # Fallback when the reporting endpoint is unavailable or a later report page fails
     $devices = Get-InTUIPagedResults -Uri '/deviceManagement/managedDevices' -Beta -PageSize 100 -Select 'id,deviceName,userId,userPrincipalName,osVersion,lastSyncDateTime'
     if ($null -eq $devices -or $devices.Results.Count -eq 0) {
         return @()
@@ -333,32 +505,37 @@ function Show-InTUIAppDetail {
         Add-InTUIHistoryEntry -ViewType 'App' -ViewId $AppId -DisplayName $app.displayName
 
         $appType = Get-InTUIAppTypeFriendlyName -ODataType $app.'@odata.type'
+        $safeDescription = if ($app.description) {
+            ConvertTo-InTUISafeMarkup -Text $app.description.Substring(0, [Math]::Min(200, $app.description.Length))
+        }
+        else { 'N/A' }
 
         $propsContent = @"
 [bold white]$(ConvertTo-InTUISafeMarkup -Text $app.displayName)[/]
 
 [grey]Type:[/]              $appType
-[grey]Publisher:[/]         $($app.publisher ?? 'N/A')
-[grey]Description:[/]       $(if ($app.description) { $app.description.Substring(0, [Math]::Min(200, $app.description.Length)) } else { 'N/A' })
+[grey]Publisher:[/]         $(ConvertTo-InTUISafeMarkup -Text ($app.publisher ?? 'N/A'))
+[grey]Description:[/]       $safeDescription
 [grey]Created:[/]           $(Format-InTUIDate -DateString $app.createdDateTime)
 [grey]Last Modified:[/]     $(Format-InTUIDate -DateString $app.lastModifiedDateTime)
 [grey]Is Featured:[/]       $($app.isFeatured ?? $false)
-[grey]Privacy URL:[/]       $($app.privacyInformationUrl ?? 'N/A')
-[grey]Info URL:[/]          $($app.informationUrl ?? 'N/A')
-[grey]Owner:[/]             $($app.owner ?? 'N/A')
-[grey]Developer:[/]         $($app.developer ?? 'N/A')
-[grey]Notes:[/]             $($app.notes ?? 'N/A')
+[grey]Privacy URL:[/]       $(ConvertTo-InTUISafeMarkup -Text ($app.privacyInformationUrl ?? 'N/A'))
+[grey]Info URL:[/]          $(ConvertTo-InTUISafeMarkup -Text ($app.informationUrl ?? 'N/A'))
+[grey]Owner:[/]             $(ConvertTo-InTUISafeMarkup -Text ($app.owner ?? 'N/A'))
+[grey]Developer:[/]         $(ConvertTo-InTUISafeMarkup -Text ($app.developer ?? 'N/A'))
+[grey]Notes:[/]             $(ConvertTo-InTUISafeMarkup -Text ($app.notes ?? 'N/A'))
 "@
 
         Show-InTUIPanel -Title "[green]App Properties[/]" -Content $propsContent -BorderColor Green
 
         if ($app.'@odata.type' -match 'win32LobApp') {
+            $minOsDisplay = Format-InTUIMinimumOperatingSystem -MinimumOS $app.minimumSupportedOperatingSystem
             $win32Content = @"
-[grey]File Name:[/]         $($app.fileName ?? 'N/A')
-[grey]Install Command:[/]   $($app.installCommandLine ?? 'N/A')
-[grey]Uninstall Command:[/] $($app.uninstallCommandLine ?? 'N/A')
-[grey]Setup File Path:[/]   $($app.setupFilePath ?? 'N/A')
-[grey]Min OS Version:[/]    $($app.minimumSupportedOperatingSystem ?? 'N/A')
+[grey]File Name:[/]         $(ConvertTo-InTUISafeMarkup -Text ($app.fileName ?? 'N/A'))
+[grey]Install Command:[/]   $(ConvertTo-InTUISafeMarkup -Text ($app.installCommandLine ?? 'N/A'))
+[grey]Uninstall Command:[/] $(ConvertTo-InTUISafeMarkup -Text ($app.uninstallCommandLine ?? 'N/A'))
+[grey]Setup File Path:[/]   $(ConvertTo-InTUISafeMarkup -Text ($app.setupFilePath ?? 'N/A'))
+[grey]Min OS Version:[/]    $(ConvertTo-InTUISafeMarkup -Text $minOsDisplay)
 "@
             Show-InTUIPanel -Title "[cyan]Win32 App Details[/]" -Content $win32Content -BorderColor Cyan1
         }
